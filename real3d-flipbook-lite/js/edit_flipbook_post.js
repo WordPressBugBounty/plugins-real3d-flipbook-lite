@@ -100,6 +100,19 @@ function r3d_escAttr(value) {
       }
     }
 
+    
+    if (!window.r3d_protect) {
+      addOptionGeneral(
+        "protect",
+        "dropdown",
+        "Who can read",
+        "Members-only and purchase-only flipbooks with files checked on every request.",
+        [{ value: "logged_in", display: "Logged-in users" }],
+        true
+      );
+    }
+    
+
     addOptionGeneral(
       "mode",
       "dropdown",
@@ -1419,6 +1432,8 @@ function r3d_escAttr(value) {
         8: '<rect class="p" x="15" y="7" width="14" height="13" rx="1"/><rect x="13" y="22.5" width="18" height="3.5" rx="1.75"/>',
         9: '<rect class="p" x="18" y="8" width="14" height="14" rx="1"/><rect x="3" y="3" width="4" height="24" rx="1"/>',
         10: '<rect class="p" x="12" y="8" width="14" height="14" rx="1"/><rect x="37" y="3" width="4" height="24" rx="1"/>',
+        11: '<rect class="p" x="15" y="10" width="14" height="13" rx="1"/><rect x="3" y="3" width="38" height="4.5" rx="1"/><rect class="w" x="5" y="4.8" width="5" height="0.9"/><rect class="w" x="18" y="4.8" width="8" height="0.9"/><rect class="w" x="34" y="4.8" width="5" height="0.9"/>',
+        12: '<rect class="p" x="15" y="7" width="14" height="13" rx="1"/><rect x="3" y="22.5" width="38" height="4.5" rx="1"/><rect class="w" x="5" y="24.3" width="5" height="0.9"/><rect class="w" x="18" y="24.3" width="8" height="0.9"/><rect class="w" x="34" y="24.3" width="5" height="0.9"/>',
       };
       r3dPicker(
         $("#r3d-pick-layout"),
@@ -1434,6 +1449,8 @@ function r3d_escAttr(value) {
           ["8", "Pill"],
           ["9", "Left rail"],
           ["10", "Right rail"],
+          ["11", "Top split bar"],
+          ["12", "Bottom split bar"],
         ].map(function (layout) {
           return {
             value: layout[0],

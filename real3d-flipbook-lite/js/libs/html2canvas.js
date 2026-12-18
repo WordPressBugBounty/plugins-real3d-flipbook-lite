@@ -6565,7 +6565,7 @@
 
 
 
-		FontMetrics.prototype.parseMetrics = function (fontFamily, fontSize) {
+		FontMetrics.prototype.parseMetrics = function (fontFamily, fontSize, fontWeight, fontStyle) {
 			var container = this._document.createElement('div');
 			var img = this._document.createElement('img');
 			var span = this._document.createElement('span');
@@ -6573,6 +6573,8 @@
 			container.style.visibility = 'hidden';
 			container.style.fontFamily = fontFamily;
 			container.style.fontSize = fontSize;
+			container.style.fontWeight = fontWeight || '';
+			container.style.fontStyle = fontStyle || '';
 			container.style.margin = '0';
 			container.style.padding = '0';
 			container.style.whiteSpace = 'nowrap';
@@ -6640,10 +6642,10 @@
         //     body.removeChild(container);
         //     return { baseline: baseline, middle: middle };
         // };
-        FontMetrics.prototype.getMetrics = function (fontFamily, fontSize) {
-            var key = fontFamily + " " + fontSize;
+        FontMetrics.prototype.getMetrics = function (fontFamily, fontSize, fontWeight, fontStyle) {
+            var key = fontFamily + " " + fontSize + " " + fontWeight + " " + fontStyle;
             if (typeof this._data[key] === 'undefined') {
-                this._data[key] = this.parseMetrics(fontFamily, fontSize);
+                this._data[key] = this.parseMetrics(fontFamily, fontSize, fontWeight, fontStyle);
             }
             return this._data[key];
         };
@@ -6785,7 +6787,7 @@
                     this.ctx.direction = styles.direction === 1 /* RTL */ ? 'rtl' : 'ltr';
                     this.ctx.textAlign = 'left';
                     this.ctx.textBaseline = 'alphabetic';
-                    _b = this.fontMetrics.getMetrics(fontFamily, fontSize), baseline = _b.baseline, middle = _b.middle;
+                    _b = this.fontMetrics.getMetrics(fontFamily, fontSize, styles.fontWeight, styles.fontStyle), baseline = _b.baseline, middle = _b.middle;
                     paintOrder = styles.paintOrder;
                     text.textBounds.forEach(function (text) {
                         paintOrder.forEach(function (paintOrderLayer) {

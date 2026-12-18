@@ -136,6 +136,11 @@
 				<td><?php esc_html_e('8 layouts, 3 skins, solid or outline icons, progress bar', 'real3d-flipbook-lite'); ?></td>
 			</tr>
 			<tr>
+				<td><?php esc_html_e('Members-only and purchase-only flipbooks', 'real3d-flipbook-lite'); ?></td>
+				<td><span class="r3d-no">&mdash;</span></td>
+				<td><?php esc_html_e('Logged-in users, one role or WooCommerce buyers', 'real3d-flipbook-lite'); ?></td>
+			</tr>
+			<tr>
 				<td><?php esc_html_e('Links inside PDF', 'real3d-flipbook-lite'); ?></td>
 				<td><span class="r3d-no">&mdash;</span></td>
 				<td><span class="dashicons dashicons-yes"></span></td>

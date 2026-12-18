@@ -280,7 +280,7 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
             if (e.clientX != null) self._lastHoverPos = { clientX: e.clientX, clientY: e.clientY };
             var dir = self._hoverTargetAt(e);
             self._setHoverTarget(dir, dir ? self._grabTiltDeg(self._pointerPageY(e)) : null);
-            if (!self._pointerDown) self._setCursor(dir || self._grabbableAt(e) ? 'grab' : null);
+            if (!self._pointerDown) self._setCursor(dir ? 'grab' : null);
         };
         this._onHoverOut = function () {
             self._lastHoverPos = null;
@@ -542,6 +542,7 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
                 if (this._panTargetX != null) this._panStep();
 
                 if (this.needsUpdate) {
+                    this._clipSingleView();
                     this.renderer.render(this.Scene, this.Camera);
                     this.needsUpdate = false;
 
@@ -553,6 +554,22 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
             if (this.renderLoop) requestAnimationFrame(this.renderLoop);
         };
         this.renderLoop();
+    }
+
+    _clipSingleView() {
+        let v = '';
+        const cam = this.Camera;
+        if (this.view == 1 && !this.isZoomed() && cam && this.cameraZ && this.rendererW) {
+            const k = (cam.projectionMatrix.elements[5] * (this.rendererH / 2)) / this.cameraZ;
+            const s = this.centerContainer.scale.x * k;
+            const x = Math.ceil((this.rendererW - this.options.pageWidth * s) / 2);
+            const o = x - Math.ceil((this.coverOverhang || 0) * s);
+            if (x > 0) v = this.isFocusedLeft() ? 'inset(0 ' + x + 'px 0 ' + Math.max(o, 0) + 'px)' : 'inset(0 ' + Math.max(o, 0) + 'px 0 ' + x + 'px)';
+        }
+        if (v === this._clipV) return;
+        this._clipV = v;
+        this.renderer.domElement.style.clipPath = v;
+        if (this.cssRenderer && this.cssRenderer.domElement) this.cssRenderer.domElement.style.clipPath = v;
     }
 
     updateRendererSize(w, h) {
@@ -832,6 +849,8 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
             setSize: function (w, h) {
                 self._cssW = w;
                 self._cssH = h;
+                flatDom.style.width = w + 'px';
+                flatDom.style.height = h + 'px';
                 self._updateHtmlLayerFlat();
             },
             render: function () { self._updateHtmlLayerFlat(); },
@@ -1065,6 +1084,15 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
                     p.bendIn(rest);
                 }
             });
+            var hDir = this._lastHoverPos ? this._hoverTargetAt(this._lastHoverPos) : null;
+            [left, right].forEach((p) => {
+                if (!p || p.flipping || p.flippingLeft || p.flippingRight || p.dragging) return;
+                if (p._bendMain || p._settling) return;
+                if (hDir === (p === left ? 'prev' : 'next')) return;
+                var restA = p.isFlippedLeft ? Math.PI : 0;
+                if (p.angle != null && Math.abs(p.angle - restA) > 0.001) p.hoverLift(0);
+            });
+            this._setHoverTarget(hDir, hDir ? this._grabTiltDeg(this._pointerPageY(this._lastHoverPos)) : null);
         } else if (phase == 'move' && fingerCount <= 1) {
             // Treat clearly-vertical drags as page scroll — bail so the
             // browser handles it natively. Anything else (horizontal or
@@ -1156,6 +1184,7 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
                     }
                     this._setCursor('grabbing');
                     this.main.dragPage();
+                    this._settleIdle();
                 }
                 if (right && !right.flipping) {
                     right._clearFingerBend();
@@ -1194,6 +1223,7 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
                     }
                     this._setCursor('grabbing');
                     this.main.dragPage();
+                    this._settleIdle();
                 }
                 if (left && !left.flipping) {
                     left._clearFingerBend();
@@ -3244,28 +3274,12 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
         cl.toggle('r3d-grabbing', mode === 'grabbing');
     }
 
-    /* Zoomed, a drag pans instead of turning, and panning works anywhere over
-       the book, so the grab is offered across all of it. Unzoomed the cursor
-       follows the lift catch instead: a page can be dragged from anywhere on
-       it, but mid-page a press zooms, and claiming the whole page for the grab
-       buried the zoom cursor the page already sets. */
-    _grabbableAt(e) {
-        var o = this.options;
-        if (!this.enabled || o.pageDragDisabled || this.isFlipping()) return false;
-        if (!this.isZoomed()) return false;
-        var cx = e && (e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX);
-        var cy = e && (e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY);
-        if (cx == null || cy == null) return false;
-
-        var r = this.wrapper.getBoundingClientRect();
-        return cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom;
-    }
-
     _setHoverTarget(dir, tilt) {
         if (this._hoverDir === dir) {
             /* Same edge, new place along it — re-lean without restarting the
                rise, so the fold follows the cursor the way a drag would. */
             if (dir) this._setHoverTilt(dir, tilt);
+            else this._settleIdle();
             return;
         }
         var was = this._hoverDir;
@@ -3275,6 +3289,7 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
             this._setHoverTilt(dir, tilt);
             this.hoverLift(dir, true);
         }
+        this._settleIdle();
 
         /* Watchdog, alive only while lifted: events can stop reaching the
            wrapper with the cursor gone elsewhere (content iframes swallow
@@ -3374,6 +3389,7 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
         this.needsUpdate = true;
 
         this._settleBuried();
+        this._settleIdle();
 
         /* goingToPage is otherwise cleared only by the onComplete that
            nextPage/prevPage attach when load is true. goToPage flips every
@@ -3403,10 +3419,31 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
         for (var i = 0; i < this.pages.length; i++) {
             var pg = this.pages[i];
             if (pg === L || pg === R || pg.flipping || pg.dragging) continue;
-            var restRad = pg.isFlippedLeft ? Math.PI : 0;
-            if (pg.angle != null && Math.abs(pg.angle - restRad) > 0.001) {
-                if (pg._hoverTween) pg.cancelHoverLift();
-                pg._setAngle(pg.isFlippedLeft ? 180 : 0);
+            if (pg._offRest()) pg._toRest();
+        }
+    }
+
+    _settleIdle() {
+        if (!this.pages) return;
+        var busy = false;
+        for (var j = 0; j < this.pages.length; j++) {
+            var q = this.pages[j];
+            if (q.flipping || q.flippingLeft || q.flippingRight || q.dragging) busy = true;
+        }
+        if (!busy && (this._pointerDown || this.mouseDown)) return;
+        var L = this.getLeftPage();
+        var R = this.getRightPage();
+        for (var i = 0; i < this.pages.length; i++) {
+            var pg = this.pages[i];
+            if (pg.flipping || pg.flippingLeft || pg.flippingRight || pg.dragging) continue;
+            if (!busy && (pg === this._hoverSheet || pg._hoverTween)) continue;
+            if (pg._hoverTween && pg._hoverDeg === 0) continue;
+            if (pg._bendMain || pg._settling || pg._chaseRaf || !pg._offRest()) continue;
+            if (pg === this._hoverSheet) this._hoverSheet = null;
+            if ((pg === L || pg === R) && pg.angle != null && Math.abs(pg.angle - (pg.isFlippedLeft ? Math.PI : 0)) > 0.001) {
+                pg.hoverLift(0);
+            } else {
+                pg._toRest();
             }
         }
     }
@@ -3757,6 +3794,12 @@ FLIPBOOK.BookWebGL = class extends FLIPBOOK.Book {
         var newCenter = this.centerContainer.position;
 
         if (typeof x != 'undefined' && typeof y != 'undefined') {
+            if (this.main.wrapper) {
+                var wr = this.main.wrapper.getBoundingClientRect();
+                var lr = this.wrapper.getBoundingClientRect();
+                x -= lr.left - wr.left;
+                y -= lr.top - wr.top + (this.main.bookVerticalPadding || 0);
+            }
             var ph = this.zoom * this.wrapper.clientHeight;
             var phNew = amount * this.wrapper.clientHeight;
             var scaleFactor = ph / 1000;
@@ -4370,9 +4413,16 @@ FLIPBOOK.PageWebGL = class {
         var self = this;
         var from = ((this.angle || 0) * 180) / Math.PI;
         var to = this.isFlippedLeft ? 180 - deg : deg;
-        if (Math.abs(from - to) < 0.05) return;
+        if (this._hoverTween) {
+            this._hoverTween.stop();
+            this._hoverTween = null;
+        }
+        if (Math.abs(from - to) < 0.05) {
+            if (!deg) this._toRest();
+            return;
+        }
+        this._hoverDeg = deg;
 
-        if (this._hoverTween) this._hoverTween.stop();
         this._hoverTween = FLIPBOOK.animate({
             from: from,
             to: to,
@@ -4384,19 +4434,45 @@ FLIPBOOK.PageWebGL = class {
             },
             complete: function () {
                 self._hoverTween = null;
-                if (deg || self.flipping || self.dragging) return;
+                if (self.flipping || self.dragging) return;
+                if (deg) {
+                    var b = self.book;
+                    if (b._hoverSheet !== self && !b._pointerDown && !b.mouseDown) self.hoverLift(0);
+                    return;
+                }
                 /* fully settled: hand the shared low-poly mesh back and put the
                    HTML overlay up again, which the lift took down. The lean
                    goes with it, so a later turn starts square unless dragged. */
-                self._grabTilt = null;
-                self._bendUniforms.uBendTilt.value = 0;
-                if (self.gF === self.book._sharedPageGeometry) {
-                    self.cube.geometry = self.book._sharedEmptyGeometry;
-                }
+                self._toRest();
                 self.book.updateHtmlLayer(true);
             },
         });
         this.animations.push(this._hoverTween);
+    }
+
+    _offRest() {
+        var rest = this.isFlippedLeft ? Math.PI : 0;
+        if (this.angle != null && Math.abs(this.angle - rest) > 0.001) return true;
+        if (Math.abs(this.container.rotation.y + rest) > 0.001) return true;
+        return !!(this._bendUniforms && this._bendUniforms.uBendForce.value);
+    }
+
+    _toRest() {
+        this.cancelHoverLift();
+        this._clearFingerBend();
+        this._fingerBend = false;
+        this._grabTilt = null;
+        this._setAngle(this.isFlippedLeft ? 180 : 0);
+        this.container.rotation.y = this.isFlippedLeft ? -Math.PI : 0;
+        var u = this._bendUniforms;
+        if (u) {
+            u.uBendForce.value = 0;
+            u.uBendOffset.value = 0;
+            u.uBendTilt.value = 0;
+        }
+        this._lastBendForce = 0;
+        if (this.gF === this.book._sharedPageGeometry) this.cube.geometry = this.book._sharedEmptyGeometry;
+        this.book.needsUpdate = true;
     }
 
     startCornerCurl() {

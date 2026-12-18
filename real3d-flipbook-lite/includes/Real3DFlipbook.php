@@ -510,15 +510,19 @@ class Real3DFlipbook
 
 		add_action('wp_ajax_r3d_last_page', array($this,  'ajax_last_page'));
 
+		include_once plugin_dir_path(__FILE__) . 'stats.php';
+
 		add_filter('single_template', array($this, 'load_r3d_template'));
 		add_filter('taxonomy_template', array($this, 'load_r3d_taxonomy_template'));
 
-		add_action('wp_ajax_pdf', array($this, 'serve_pdf'));
-		add_action('wp_ajax_nopriv_pdf', array($this, 'serve_pdf'));
-	}
+		}
 
 	public function save_post_r3d($post_ID, $post, $update)
 	{
+
+		if (!current_user_can('edit_post', $post_ID)) {
+			return;
+		}
 
 		if (defined('DOING_AJAX') && DOING_AJAX && isset($_POST['_inline_edit'])) {
 			return;
@@ -546,12 +550,17 @@ class Real3DFlipbook
 			]);
 		} else if ('draft' == $status || 'publish' == $status) {
 
-			$flipbook_id = get_post_meta($post_ID, 'flipbook_id', true);
+			$flipbook_id = absint(get_post_meta($post_ID, 'flipbook_id', true));
+
+			if ($flipbook_id) {
+				$r3d_owner = get_option('real3dflipbook_' . $flipbook_id);
+				if (is_array($r3d_owner) && !empty($r3d_owner['post_id']) && (int) $r3d_owner['post_id'] !== (int) $post_ID && get_post_status($r3d_owner['post_id'])) {
+					$flipbook_id = 0;
+				}
+			}
 
 
-			if (isset($_POST['id'])) {
-				$flipbook_id = sanitize_text_field(wp_unslash($_POST['id']));
-			} elseif (empty($flipbook_id)) {
+			if (empty($flipbook_id)) {
 				$flipbook_id = 1;
 				$real3dflipbooks_ids = get_option('real3dflipbooks_ids');
 				if (!empty($real3dflipbooks_ids)) {
@@ -1366,6 +1375,38 @@ a:hover .link-icon {
 
 	
 
+	// $placeholder: when set (protected books), locked image pages show this image for both
+	// src and thumb, so the book's own thumbnails of locked pages are never referenced and
+	// r3d_file can refuse them.
+	public static function lock_preview_pages($pages, $preview, $isDouble, $placeholder = null)
+	{
+		$previewCut = r3d_preview_cut($preview);
+		if ($previewCut !== null) {
+			return array_slice($pages, 0, $previewCut);
+		}
+		$unlockedSet = r3d_preview_unlocked_set($preview);
+		if ($unlockedSet === null) {
+			return $pages;
+		}
+		foreach ($pages as $i => $page) {
+			if (!is_array($page)) continue;
+			if ($isDouble) {
+				$displayed = ($i === 0) ? array(1) : array(2 * $i, 2 * $i + 1);
+			} else {
+				$displayed = array($i + 1);
+			}
+			if (array_intersect($displayed, $unlockedSet)) continue;
+			if ($placeholder && !empty($page['src'])) {
+				$pages[$i]['src'] = $placeholder;
+				$pages[$i]['thumb'] = $placeholder;
+			} elseif (!empty($page['src']) && !empty($page['thumb'])) {
+				$pages[$i]['src'] = $page['thumb'];
+			}
+			unset($pages[$i]['json'], $pages[$i]['srcSmall'], $pages[$i]['srcLarge']);
+		}
+		return $pages;
+	}
+
 	public function on_shortcode($atts, $content = null)
 	{
 
@@ -1411,7 +1452,6 @@ a:hover .link-icon {
 				'pagerangestart' => '-1',
 				'pagerangeend' => '-1',
 				'previewpages' => '-1',
-				'securepdf' => '-1',
 				'rtl' => '-1',
 				'lang' => '-1',
 				'layout' => '-1',
@@ -1552,6 +1592,7 @@ a:hover .link-icon {
 			$id = '0';
 		}
 
+		$protected = false;
 		if (!$this->pro) {
 			foreach (array('previewPages', 'lockedPageSize', 'previewTitle', 'previewDescription', 'previewButtonText', 'previewButtonUrl') as $preview_key) {
 				unset($flipbook[$preview_key]);
@@ -1624,12 +1665,6 @@ a:hover .link-icon {
 			}
 		}
 
-		if (isset($flipbook['pdfUrl']) && $flipbook['pdfUrl']) {
-
-			$pdf_url = esc_url($flipbook['pdfUrl']);
-
-			}
-
 		$flipbook['rootFolder'] = $this->PLUGIN_DIR_URL;
 		$flipbook['version'] = $this->PLUGIN_VERSION;
 		$flipbook['uniqueId'] = $bookId;
@@ -1637,7 +1672,7 @@ a:hover .link-icon {
 		if (!isset($flipbook['date']) && isset($flipbook['post_id']))
 			$flipbook['date'] = get_the_date('Y-m-d', get_post($flipbook['post_id']));
 
-		if ($args['previewpages'] == -1) {
+		if (!$protected && $args['previewpages'] == -1) {
 			if (!$g['previewMode']) $flipbook['previewPages'] = "0";
 			else if ($g['previewMode'] == 'logged_out') {
 				if (is_user_logged_in())
@@ -1715,45 +1750,18 @@ a:hover .link-icon {
 			? $flipbook['previewPages']
 			: ($g['previewPages'] ?? '');
 		if (!empty($flipbook['pages']) && is_array($flipbook['pages'])) {
-			$previewCut = r3d_preview_cut($effPreview);
-			if ($previewCut !== null) {
-				$flipbook['pages'] = array_slice($flipbook['pages'], 0, $previewCut);
-			} else {
-				$unlockedSet = r3d_preview_unlocked_set($effPreview);
-				if ($unlockedSet !== null) {
-					$isDouble = !empty($flipbook['doublePage']);
-					foreach ($flipbook['pages'] as $i => $page) {
-						if (!is_array($page)) continue;
-						// Displayed page number(s) this image maps to. In double-page mode every
-						// image after the cover is a 2-page spread (page p -> image floor(p/2)).
-						if ($isDouble) {
-							$displayed = ($i === 0) ? array(1) : array(2 * $i, 2 * $i + 1);
-						} else {
-							$displayed = array($i + 1);
-						}
-						$anyUnlocked = false;
-						foreach ($displayed as $p) {
-							if (in_array($p, $unlockedSet, true)) {
-								$anyUnlocked = true;
-								break;
-							}
-						}
-						if ($anyUnlocked) continue;
-						// Locked image page: hide the real source + drop text content.
-						if (!empty($page['src']) && !empty($page['thumb'])) {
-							$flipbook['pages'][$i]['src'] = $page['thumb'];
-						}
-						unset($flipbook['pages'][$i]['json'], $flipbook['pages'][$i]['srcSmall'], $flipbook['pages'][$i]['srcLarge']);
-					}
-				}
-			}
+			$flipbook['pages'] = self::lock_preview_pages(
+				$flipbook['pages'],
+				$effPreview,
+				!empty($flipbook['doublePage']),
+				$protected && method_exists('R3D_Protect', 'locked_placeholder') ? R3D_Protect::locked_placeholder() : null
+			);
 		}
 
 		$fbPages = $flipbook['pages'] ?? [];
 		$fbPages = is_array($fbPages) ? $fbPages : [];
 
 		$basePath = r3d_common_folder_from_pages($fbPages);
-
 		if ($basePath) {
 
 			foreach ($fbPages as $i => $page) {

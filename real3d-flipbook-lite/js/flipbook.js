@@ -1,6 +1,6 @@
 'use strict';
 var FLIPBOOK = FLIPBOOK || {};
-FLIPBOOK.version = '5.9';
+FLIPBOOK.version = '5.10';
 
 window.addEventListener('message', function (e) {
     if (e.source === window.parent && e.data && e.data.type === 'pageCanScroll') {
@@ -777,13 +777,14 @@ FLIPBOOK.Main = class {
             copied: 'Copied',
             addToCart: 'Add to cart',
             viewProduct: 'View product',
+            soldOut: 'Sold out',
             previousImage: 'Previous image',
             nextImage: 'Next image',
             decreaseQuantity: 'Decrease quantity',
             increaseQuantity: 'Increase quantity',
             pageLocked: 'Page locked',
             endOfPreview: 'End of preview',
-        },
+            },
         mobile: {
             shadows: false,
             pageSegmentsW: 10,
@@ -1344,7 +1345,7 @@ FLIPBOOK.Main = class {
             if (self.previewCutApplied && self.Book && !self.Book.canFlipNext()) {
                 self.showPreviewEndModal();
             }
-        });
+            });
 
         this.addPageNotes = function (page) {
             if (this.noteService) {
@@ -1914,6 +1915,9 @@ FLIPBOOK.Main = class {
         if (targetPage) {
             this.goToPage(targetPage, true);
         }
+
+        this._openPending = true;
+        this.updateCurrentPage();
     }
 
     setHash(page) {
@@ -2047,15 +2051,32 @@ FLIPBOOK.Main = class {
     }
 
     showWrapperOverflow() {
-        if (!this.overflowVisible) {
-            this.wrapper.style.overflow = 'visible';
-            this.overflowVisible = true;
+        if (this.overflowVisible) return;
+        const doc = document.documentElement;
+        const r = this.wrapper.getBoundingClientRect();
+        const top = Math.max(0, Math.floor(r.top));
+        const left = Math.max(0, Math.floor(r.left));
+        const bottom = Math.max(0, Math.floor(doc.clientHeight - r.bottom));
+        const right = Math.max(0, Math.floor(doc.clientWidth - r.right));
+        if (!(top || left || bottom || right)) return;
+        this.overflowVisible = true;
+        const h = doc.scrollHeight;
+        const w = doc.scrollWidth;
+        const style = this.wrapper.style;
+        style.overflow = 'clip';
+        style.overflowClipMargin = Math.max(top, left, bottom, right) + 'px';
+        style.clipPath = `inset(${-top}px ${-right}px ${-bottom}px ${-left}px)`;
+        if (doc.scrollHeight > h || doc.scrollWidth > w) {
+            style.overflowClipMargin = Math.min(bottom, right) + 'px';
         }
     }
 
     hideWrapperOverflow() {
         if (this.overflowVisible) {
-            this.wrapper.style.overflow = 'hidden';
+            const style = this.wrapper.style;
+            style.overflow = 'hidden';
+            style.overflowClipMargin = '';
+            style.clipPath = '';
             this.overflowVisible = false;
         }
     }
@@ -2167,7 +2188,17 @@ FLIPBOOK.Main = class {
             });
         }
 
-        if (typeof this.currentPage === 'undefined') {
+        if (this._openPending && !this._silentPageUpdate) {
+            this._openPending = false;
+            this.sendGAEvent({
+                event: 'flipbook_open',
+                book_name: this.options.name,
+                page_number: String(s),
+                nonInteraction: true,
+            });
+            }
+
+        if (typeof this.currentPage === 'undefined' && this.options.currentPage.enabled) {
             return;
         }
 
@@ -2198,21 +2229,24 @@ FLIPBOOK.Main = class {
             }
 
             this.currentPageString = s;
-            this.currentPageInput.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true }));
 
-            this.currentPage.textContent = ' / ' + String(totalDisplay);
+            if (this.currentPage) {
+                this.currentPageInput.dispatchEvent(new Event('blur', { bubbles: true, cancelable: true }));
 
-            const span = document.createElement('span');
-            span.style.visibility = 'hidden';
-            span.style.position = 'absolute';
-            span.style.whiteSpace = 'pre';
-            span.className = 'flipbook-currentPageInput';
-            document.body.appendChild(span);
-            span.textContent = s;
+                this.currentPage.textContent = ' / ' + String(totalDisplay);
 
-            this.currentPageInput.style.width = `${span.offsetWidth + 2}px`;
+                const span = document.createElement('span');
+                span.style.visibility = 'hidden';
+                span.style.position = 'absolute';
+                span.style.whiteSpace = 'pre';
+                span.className = 'flipbook-currentPageInput';
+                document.body.appendChild(span);
+                span.textContent = s;
 
-            document.body.removeChild(span);
+                this.currentPageInput.style.width = `${span.offsetWidth + 2}px`;
+
+                document.body.removeChild(span);
+            }
 
             // Create progress bar on first page change (numSheets is now known)
             if (this._progressBarPending && !this.progressBar) {
@@ -2515,6 +2549,11 @@ FLIPBOOK.Main = class {
         });
     }
 
+    adoptPageHTML(page) {
+        const el = page && page.htmlContent;
+        if (el && el.ownerDocument && el.ownerDocument !== document) document.adoptNode(el);
+    }
+
     initPageHTML(index) {
         const page = this.options.pages[index];
         if (page.htmlInitialized) {
@@ -2527,11 +2566,25 @@ FLIPBOOK.Main = class {
             page.htmlContent.querySelector &&
             !page.htmlContent.querySelector('.flipbook-locked-overlay')
         ) {
-            var lockOverlay = document.createElement('div');
-            lockOverlay.className = 'flipbook-locked-overlay';
-            lockOverlay.innerHTML =
+            var pages = this.options.pages;
+            var msg =
                 this.options.previewMessage ||
                 '<div class="flipbook-locked-default">' + this.getString('pageLocked') + '</div>';
+            var o = this.options;
+            var halves = [page];
+            if (page.side == 'left' || page.side == 'right') {
+                var li = page.side == 'left' ? index : index - 1;
+                halves = [pages[li] || page, pages[li + 1] || page];
+            }
+            var lockOverlay = document.createElement('div');
+            lockOverlay.className = 'flipbook-locked-overlay';
+            if (halves.length > 1) lockOverlay.style.width = (2000 * o.pageWidth) / o.pageHeight + 'px';
+            halves.forEach(function (p) {
+                var cell = document.createElement('div');
+                cell.className = 'flipbook-locked-cell' + (p !== page ? ' flipbook-locked-twin' : '');
+                if (p.locked) cell.innerHTML = msg;
+                lockOverlay.appendChild(cell);
+            });
             page.htmlContent.appendChild(lockOverlay);
         }
 
@@ -2548,6 +2601,13 @@ FLIPBOOK.Main = class {
             this.mediaElements = this.mediaElements || [];
             this.mediaElements.push(...mediaElementsOnThisPage);
         }
+    }
+
+    catalogCardHit(el) {
+        const card = el && el.closest && el.closest('a.cat-card, a.cat-page');
+        if (!card) return null;
+        const hot = el.closest('img, h1, h2, h3, h4, h5, h6, .cat-btn, .cat-product-title, button, input, select, textarea, .r3d-slot');
+        return hot && card.contains(hot) ? 'hot' : 'cold';
     }
 
     addPageLinks(page) {
@@ -2609,7 +2669,8 @@ FLIPBOOK.Main = class {
         });
     }
 
-    async loadPageHTML(index, callback) {
+    async loadPageHTML(index, callback, keepInert) {
+        if (!keepInert) this.adoptPageHTML(this.options.pages[index]);
         var self = this;
         var options = this.options;
 
@@ -2689,12 +2750,15 @@ FLIPBOOK.Main = class {
         var pageSrc = this.options.pages && this.options.pages[index] && this.options.pages[index].src;
         var page = this.options.pages[index];
 
-        if (!page) {
+        if (
+            !page
+            ) {
             callback.call(this);
             return;
         }
 
         if (!pageSrc && !this.options.pdfMode && page.htmlContent) {
+            this.adoptPageHTML(page);
             if (!FLIPBOOK.blankA4Image) {
                 FLIPBOOK.blankA4Image = new Image();
                 FLIPBOOK.blankA4Image.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAOCAIAAACZwRr8AAAAEUlEQVR4nGP4jxcwjEoPNmkAtmyibBsS4YAAAAAASUVORK5CYII=';
@@ -3412,15 +3476,17 @@ FLIPBOOK.Main = class {
             }
         }
 
+        const htmlDoc = document.implementation.createHTMLDocument('');
         this.options.pages.forEach((page) => {
             const content = page.htmlContent || '';
-            const container = document.createElement('div');
+            const doc = /<(video|audio)[\s>]/i.test(content) ? document : htmlDoc;
+            const container = doc.createElement('div');
             container.className = 'flipbook-page-html';
             if (!this.options.pdfUrl && !page.src) {
                 container.classList.add('flipbook-page-html-only');
             }
 
-            const innerDiv = document.createElement('div');
+            const innerDiv = doc.createElement('div');
             innerDiv.className = 'htmlContent';
             innerDiv.innerHTML = content;
 
@@ -3805,7 +3871,9 @@ FLIPBOOK.Main = class {
             if (isShown('variants') && Array.isArray(data.variants) && data.variants.length > 1) {
                 const opts = data.variants.map((v) => {
                     const selected = v.id === data.variantId ? ' selected' : '';
-                    return `<option value="${v.id}" data-price="${v.price || ''}" data-compare="${v.comparePrice || ''}" data-image="${v.image || ''}"${selected}>${v.title}</option>`;
+                    const off = v.available === false;
+                    const label = off ? `${v.title} (${strings.soldOut || 'Sold out'})` : v.title;
+                    return `<option value="${v.id}" data-price="${v.price || ''}" data-compare="${v.comparePrice || ''}" data-image="${v.image || ''}"${selected}${off ? ' disabled' : ''}>${label}</option>`;
                 }).join('');
                 variantsHtml = `<select class="flipbook-hotspot-tooltip-variant-select" aria-label="Variant">${opts}</select>`;
             }
@@ -3814,7 +3882,7 @@ FLIPBOOK.Main = class {
             const qty = data.quantity || 1;
 
             let qtyHtml = '';
-            if (hasCart && isShown('qty') && data.showQuantity) {
+            if (hasCart && !data.soldOut && isShown('qty') && data.showQuantity) {
                 qtyHtml = `<div class="flipbook-hotspot-tooltip-qty">
                     <button type="button" class="flipbook-hotspot-tooltip-qty-btn" data-qty-delta="-1" aria-label="${strings.decreaseQuantity || 'Decrease quantity'}">&minus;</button>
                     <span class="flipbook-hotspot-tooltip-qty-value" aria-live="polite">${qty}</span>
@@ -3827,7 +3895,9 @@ FLIPBOOK.Main = class {
             let actionsHtml = '';
             if (showCart || showView) {
                 actionsHtml = '<div class="flipbook-hotspot-tooltip-actions">';
-                if (showCart) {
+                if (showCart && data.soldOut) {
+                    actionsHtml += `<button type="button" class="flipbook-hotspot-tooltip-btn flipbook-hotspot-tooltip-btn-primary is-disabled" disabled>${strings.soldOut || 'Sold out'}</button>`;
+                } else if (showCart) {
                     const cartId = data.variantId || '';
                     const cartBase = data.cartUrl || '/cart/add?id=' + cartId;
                     const isAddToCart = cartBase.indexOf('addtocart:') === 0;
@@ -3857,6 +3927,16 @@ FLIPBOOK.Main = class {
                     ${qtyHtml}
                     ${actionsHtml}
                 </div>`;
+
+            const cardImg = tooltip.querySelector('.flipbook-hotspot-tooltip-image');
+            if (cardImg) {
+                const fitImage = () => {
+                    const w = cardImg.naturalWidth, h = cardImg.naturalHeight;
+                    if (w && h) cardImg.style.aspectRatio = String(Math.min(2, Math.max(0.75, w / h)));
+                };
+                if (cardImg.complete) fitImage();
+                else cardImg.addEventListener('load', fitImage, { once: true });
+            }
 
             // Wire up variant select → rewrite cart link + price display.
             const variantSelect = tooltip.querySelector('.flipbook-hotspot-tooltip-variant-select');
@@ -4199,6 +4279,14 @@ FLIPBOOK.Main = class {
             gallery.querySelector('.flipbook-hotspot-tooltip-image').src = images[idx];
             gallery.querySelectorAll('.flipbook-hotspot-tooltip-gallery-dot')
                 .forEach((d, i) => d.classList.toggle('active', i === idx));
+            const select = tooltip.querySelector('.flipbook-hotspot-tooltip-variant-select');
+            if (select && !sameImage(select.options[select.selectedIndex]?.getAttribute('data-image'), images[idx])) {
+                const opt = Array.from(select.options).find((o) => !o.disabled && sameImage(o.getAttribute('data-image'), images[idx]));
+                if (opt) {
+                    select.value = opt.value;
+                    select.dispatchEvent(new Event('change'));
+                }
+            }
         });
 
         // Touch / click toggle (only for hotspot dots, not links)
@@ -4416,33 +4504,56 @@ FLIPBOOK.Main = class {
         if (!this.elem) return;
         var threshold = this.options.compactBreakpoint || 600;
         var width = (this.wrapper || this.elem).getBoundingClientRect().width;
-        var isCompact = (width > 0 && width < threshold) || !!(this._railCompact && this.options.menuRail);
+        var narrow = width > 0 && width < threshold;
+        var touch = window.matchMedia('(pointer: coarse)').matches;
+        var isCompact = (narrow && touch) || !!(this._railCompact && this.options.menuRail);
         if (isCompact !== this._compactActive) {
             this._compactActive = isCompact;
             this.elem.classList.toggle('flipbook-compact', isCompact);
             if (this.wrapper) this.wrapper.classList.toggle('flipbook-compact', isCompact);
             this.updateMenuSeparators();
         }
+        var isSheets = narrow && (width < 640 || touch);
+        if (isSheets !== this._sheetPanels) {
+            this._sheetPanels = isSheets;
+            this.elem.classList.toggle('flipbook-sheets', isSheets);
+            if (this.wrapper) this.wrapper.classList.toggle('flipbook-sheets', isSheets);
+        }
         this.fitCompactMenus();
+    }
+
+    menusOverflow() {
+        const r = this.wrapper.getBoundingClientRect();
+        return [this.menuBottom, this.menuTop].some((bar) => {
+            if (!bar) return false;
+            const items = Array.from(
+                bar.querySelectorAll('.flipbook-menu-btn, .flipbook-currentPageHolder, .flipbook-menu-grouped')
+            ).filter((item) => !item.closest('.flipbook-submenu') && item.offsetWidth);
+            let minBottom = Infinity;
+            let maxTop = -Infinity;
+            const outside = items.some((item) => {
+                const b = item.getBoundingClientRect();
+                minBottom = Math.min(minBottom, b.bottom);
+                maxTop = Math.max(maxTop, b.top);
+                const pad = item.classList.contains('flipbook-menu-grouped') ? parseFloat(item.style.marginLeft) || 0 : 0;
+                return b.left - pad < r.left - 0.5 || b.right + pad > r.right + 0.5;
+            });
+            return outside || (!this.options.menuRail && maxTop >= minBottom - 0.5);
+        });
     }
 
     fitCompactMenus() {
         const el = this.wrapper;
         if (!el) return;
-        el.classList.remove('flipbook-compact-tight');
-        if (!this._compactActive) return;
-        const r = el.getBoundingClientRect();
-        const overflows = [this.menuBottom, this.menuTop].some((bar) => {
-            if (!bar) return false;
-            const items = bar.querySelectorAll('.flipbook-menu-btn, .flipbook-currentPageHolder, .flipbook-menu-grouped');
-            return Array.from(items).some((item) => {
-                if (item.closest('.flipbook-submenu') || !item.offsetWidth) return false;
-                const b = item.getBoundingClientRect();
-                const pad = item.classList.contains('flipbook-menu-grouped') ? parseFloat(item.style.marginLeft) || 0 : 0;
-                return b.left - pad < r.left - 0.5 || b.right + pad > r.right + 0.5;
-            });
-        });
-        el.classList.toggle('flipbook-compact-tight', overflows);
+        const wasOverflow = el.classList.contains('flipbook-menu-overflow');
+        el.classList.remove('flipbook-compact-tight', 'flipbook-menu-overflow');
+        if (wasOverflow) this.updateMenuSeparators();
+        if (this._compactActive) {
+            el.classList.toggle('flipbook-compact-tight', this.menusOverflow());
+        } else if (!this.options.menuRail && this.menusOverflow()) {
+            el.classList.add('flipbook-menu-overflow');
+            this.updateMenuSeparators();
+        }
     }
 
     fitPageAudio() {
@@ -4544,11 +4655,17 @@ FLIPBOOK.Main = class {
                 return;
             }
 
+            if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
+                return;
+            }
+
             if (
                 !(this.options.arrowsAlwaysEnabledForNavigation && (e.keyCode == 37 || e.keyCode == 39)) &&
-                (this.options.lightBox ||
+                !(
+                    this.options.lightBox ||
                     this.fullscreenActive ||
-                    (!this.options.arrowsDisabledNotFullscreen && !this.bodyHasVerticalScrollbar()))
+                    (!this.options.arrowsDisabledNotFullscreen && !this.pageCanScroll())
+                )
             ) {
                 return;
             }
@@ -4578,8 +4695,10 @@ FLIPBOOK.Main = class {
                 case 40:
                     this.zoom > 1 ? this.moveBook('down') : this.prevPage();
                     break;
+                default:
+                    return;
             }
-            return false;
+            if (e.keyCode != 37 && e.keyCode != 39) e.preventDefault();
         };
         this.handleFs = () => this.handleFsChange();
         this.handleOrientation = () => {
@@ -4597,6 +4716,17 @@ FLIPBOOK.Main = class {
         document.addEventListener('mozfullscreenchange', this.handleFs);
         document.addEventListener('webkitfullscreenchange', this.handleFs);
         document.addEventListener('fullscreenchange', this.handleFs);
+        if (this.options.hostFullscreen && window.self !== window.top) {
+            this.handleHostFs = (e) => {
+                if (e.source !== window.parent || !e.data || e.data.type !== 'r3dHostFullscreen') return;
+                if (e.data.on || !this.fullscreenActive) return;
+                this.fullscreenActive = false;
+                this.toggleIcon(this.btnExpand, true);
+                this.refitViewport();
+                this.scheduleRefit();
+            };
+            window.addEventListener('message', this.handleHostFs);
+        }
     }
 
     removeEventListeners() {
@@ -4608,6 +4738,7 @@ FLIPBOOK.Main = class {
         document.removeEventListener('mozfullscreenchange', this.handleFs);
         document.removeEventListener('webkitfullscreenchange', this.handleFs);
         document.removeEventListener('fullscreenchange', this.handleFs);
+        if (this.handleHostFs) window.removeEventListener('message', this.handleHostFs);
     }
 
     onBookCreated() {
@@ -4712,8 +4843,8 @@ FLIPBOOK.Main = class {
             }.bind(this));
             this.bookLayer.addEventListener('gesturechange', function (e) {
                 e.preventDefault();
-                if (typeof e.scale !== 'number') return;
-                this.zoomTo(_pinchStartZoom * e.scale, 0, e);
+                if (typeof e.scale !== 'number' || this._pressing) return;
+                this.zoomTo(_pinchStartZoom * e.scale, 0, typeof e.clientX === 'number' ? e : undefined);
             }.bind(this));
             this.bookLayer.addEventListener('gestureend', (e) => e.preventDefault());
         }
@@ -4742,6 +4873,11 @@ FLIPBOOK.Main = class {
         this.updateCurrentPage();
 
         this.goToPage(Number(o.startPage), true);
+
+        if (!o.lightBox) {
+            this._openPending = true;
+            this.updateCurrentPage();
+        }
 
         if (o.onbookcreated) {
             o.onbookcreated.call(this);
@@ -4870,6 +5006,8 @@ FLIPBOOK.Main = class {
                 touchStarted = true;
             } else if (e.type === 'mousedown' && touchStarted) {
                 return;
+            } else if (self.catalogCardHit(e.target) && !e.target.closest('button, input, select, textarea, .r3d-slot')) {
+                /* card link: fall through to the drag */
             } else if (
                 /* The page-corner click areas are flip affordances, not
                    content links: a press there has to be able to become a page
@@ -4925,18 +5063,9 @@ FLIPBOOK.Main = class {
                 e.preventDefault();
                 const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
                 const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-                let scale;
-                if (typeof e.scale === 'number') {
-                    scale = e.scale;
-                } else {
-                    let currentDistance = calculateDistance(e.touches);
-                    if (!isPinching) {
-                        startDistance = currentDistance;
-                        scale = 1;
-                    } else {
-                        scale = currentDistance / startDistance;
-                    }
-                }
+                const currentDistance = calculateDistance(e.touches);
+                if (!isPinching) startDistance = currentDistance;
+                const scale = startDistance ? currentDistance / startDistance : 1;
 
                 if (isPinching) {
                     // Midpoint travel since the last frame — the consumer pans
@@ -5073,6 +5202,7 @@ FLIPBOOK.Main = class {
                 const pageHtmlClicked = e.target.closest('.flipbook-page-html');
                 if (pageHtmlClicked) {
                     pageHtmlClicked.classList.add('mousedown');
+                    self._pressedPageHtml = pageHtmlClicked;
                 }
                 // Prevent unwanted text selection during a mouse-drag page
                 // flip. The browser starts a selection on mousedown and
@@ -5087,11 +5217,13 @@ FLIPBOOK.Main = class {
                 }
             }
 
+            if (phase == 'pinchstart') {
+                self.zoomStart = self.zoom;
+                if (self.options.viewMode == 'scroll' && self.Book && self.Book.viewport) self.Book.viewport.style.overflow = 'hidden';
+            }
+
             if (fingerCount > 1 && phase == 'pinch') {
-                let scale = distanceX;
-                if (e.scale) {
-                    scale = e.scale;
-                }
+                const scale = distanceX;
                 if (self.Book) self.Book._gestureZoom = true;
                 let pinchZoom = self.zoomStart * scale;
                 if (self.options.viewMode == 'scroll') pinchZoom = Math.max(pinchZoom, Math.min(self.zoomStart, self.options.zoomMin));
@@ -5131,10 +5263,10 @@ FLIPBOOK.Main = class {
                         clearTimeout(self.clickTimer);
                         delete self.clickTimer;
                         const pageHtmlClicked = e.target.closest('.flipbook-page-html');
-                        if (pageHtmlClicked) pageHtmlClicked.classList.remove('mousedown');
                         const isLinkBtn =
                             e.target.closest('.r3d-link-btn') || e.target.closest('.flipbook-has-buttons') || e.target.closest('.flipbook-hotspot');
-                        const isInteractive = e.target.closest('a, button, input, select, textarea, [onclick]');
+                        const isInteractive =
+                            self.catalogCardHit(e.target) !== 'cold' && e.target.closest('a, button, input, select, textarea, [onclick]');
 
                         if (pageHtmlClicked && !distanceX && !distanceY && !isLinkBtn && !isInteractive && self.zoomAvailable !== false) {
                             var t = self.options.zoomTime;
@@ -5149,10 +5281,8 @@ FLIPBOOK.Main = class {
                             );
                             if (self.zoom > 1) {
                                 self.zoomTo(self.options.zoomMin, t, e);
-                                pageHtmlClicked.classList.remove('zoomed');
                             } else {
                                 self.zoomTo(clickZoomTarget, t, e);
-                                pageHtmlClicked.classList.add('zoomed');
                             }
                         }
                     }
@@ -5175,12 +5305,17 @@ FLIPBOOK.Main = class {
 
             // Restore body user-select on any end-of-gesture phase.
             if (phase == 'end' || phase == 'cancel' || phase == 'pinchend' || phase == 'pinchcancel') {
+                if (self._pressedPageHtml) {
+                    self._pressedPageHtml.classList.remove('mousedown');
+                    self._pressedPageHtml = null;
+                }
                 document.body.style.userSelect = '';
                 document.body.style.webkitUserSelect = '';
             }
 
             if (phase == 'pinchend' || phase == 'pinchcancel') {
                 pinching = false;
+                if (self.options.viewMode == 'scroll' && self.Book && self.Book.viewport) self.Book.viewport.style.overflow = '';
                 // Deferred while the gesture ran: zoom side effects (UI
                 // classes, swipe gating) and the texture tier load.
                 if (self.Book && self.Book._gestureZoom) {
@@ -5946,6 +6081,7 @@ FLIPBOOK.Main = class {
             if (localStorage.getItem('r3d-turn-hint')) return;
         } catch (e) {}
         if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (window.matchMedia && !matchMedia('(any-pointer: coarse)').matches) return;
         const w = this.wrapper;
         const events = ['pointerdown', 'wheel', 'keydown'];
         const stop = () => {
@@ -6076,6 +6212,10 @@ FLIPBOOK.Main = class {
     }
 
     _deriveMenuOptions(o) {
+        if (this._presets.isMobile && !o.sideNavigationButtons && !(o.btnPrev.enabled && o.btnNext.enabled)) {
+            o.sideNavigationButtons = true;
+        }
+
         if (this._presets.isMobile && o.currentPage.vAlign === 'top' && o.menu2Transparent && !o.menuTransparent) {
             o.currentPage = { ...o.currentPage, vAlign: 'bottom', hAlign: o.sideNavigationButtons ? 'left' : o.btnPrev.hAlign || 'center' };
         }
@@ -6391,6 +6531,12 @@ FLIPBOOK.Main = class {
                     var link = document.createElement('a');
                     link.href = o.pdfUrl || o.btnDownloadPages.url;
                     link.dispatchEvent(new MouseEvent('click'));
+                    this.sendGAEvent({
+                        event: 'flipbook_pdf_download',
+                        book_name: o.name,
+                        url: link.href,
+                        nonInteraction: true,
+                    });
                 }
 
                 break;
@@ -6632,29 +6778,31 @@ FLIPBOOK.Main = class {
         var y;
 
         if (typeof e == 'undefined') {
-            x = this.wrapperW / 2;
-            y = this.wrapperH / 2;
+            const wr = this.wrapper.getBoundingClientRect();
+            const lr = this.bookLayer.getBoundingClientRect();
+            x = lr.left - wr.left + lr.width / 2;
+            y = lr.top - wr.top + lr.height / 2 + this.bookVerticalPadding;
         } else {
             // For pinch (2-finger), use the midpoint as the focal —
             // touches[0] alone shifts as that finger moves and makes the
             // zoomed-in content slide around.
             if (e.touches && e.touches.length >= 2) {
-                x = (e.touches[0].pageX + e.touches[1].pageX) / 2;
-                y = (e.touches[0].pageY + e.touches[1].pageY) / 2;
+                x = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+                y = (e.touches[0].clientY + e.touches[1].clientY) / 2;
             } else if (e.touches && e.touches[0]) {
-                x = e.touches[0].pageX;
-                y = e.touches[0].pageY;
+                x = e.touches[0].clientX;
+                y = e.touches[0].clientY;
             } else if (e.changedTouches && e.changedTouches[0]) {
-                x = e.changedTouches[0].pageX;
-                y = e.changedTouches[0].pageY;
+                x = e.changedTouches[0].clientX;
+                y = e.changedTouches[0].clientY;
             } else {
-                x = e.pageX;
-                y = e.pageY;
+                x = e.clientX;
+                y = e.clientY;
             }
 
             let wrapperRect = this.wrapper.getBoundingClientRect();
-            x = x - wrapperRect.left - window.scrollX;
-            y = y - wrapperRect.top - window.scrollY;
+            x = x - wrapperRect.left;
+            y = y - wrapperRect.top;
 
             y += this.bookVerticalPadding;
         }
@@ -6810,7 +6958,7 @@ FLIPBOOK.Main = class {
         if (this._isSingleView()) return total;
         // Spreads: cover(1) + pairs + optional back cover
         // e.g. 16 pages: 1, 2-3, 4-5, 6-7, 8-9, 10-11, 12-13, 14-15, 16 = 9 stops
-        return this.options.numSheets || Math.ceil((total + 1) / 2);
+        return Math.ceil((total + 1) / 2);
     }
 
     _stopToPage(stop) {
@@ -7275,7 +7423,7 @@ FLIPBOOK.Main = class {
         this.toc.appendChild(this.tocScroller);
 
         this.tocHolder.addEventListener('click', (e) => {
-            if (e.target === this.tocHolder && this._compactActive) this.closeMenus();
+            if (e.target === this.tocHolder && this._sheetPanels) this.closeMenus();
         });
 
         this._tocFlat = [];
@@ -7485,7 +7633,7 @@ FLIPBOOK.Main = class {
                   ? 0
                   : this.thumbs.thumbHolder.getBoundingClientRect().width;
 
-            if (this._compactActive) sidebarWdith = 0;
+            if (this._sheetPanels) sidebarWdith = 0;
             this.bookLayer.style[this.options.sideMenuPosition] = `${sidebarWdith}px`;
             const railW = this.railWidth();
             let sideMenuCss = {
@@ -7693,7 +7841,7 @@ FLIPBOOK.Main = class {
 
         // Opening: restore last active view, or use configured default
         this.closeMenus();
-        const view = this._compactActive ? 'grid' : this.lastThumbView || this.options.thumbsDefaultView;
+        const view = this._sheetPanels ? 'grid' : this.lastThumbView || this.options.thumbsDefaultView;
         if (view === 'strip') {
             this.showThumbStrip();
         } else {
@@ -8609,6 +8757,11 @@ FLIPBOOK.Main = class {
     }
 
     toggleExpand() {
+        if (this.options.hostFullscreen && window.self !== window.top) {
+            this.handleFullscreenError();
+            if (this.toolsMenuShowing) this.toggleToolsMenu();
+            return;
+        }
         const elem = this.fullscreenElement;
         const isFullscreen = () => {
             return !!(
@@ -8725,7 +8878,7 @@ FLIPBOOK.ZoomLayer = class {
             'background:transparent',
             '-webkit-overflow-scrolling:touch',
             'touch-action:pan-x pan-y',
-            'cursor:grab',
+            'cursor:zoom-out',
         ].join(';');
         main.bookLayer.appendChild(el);
         this.el = el;
@@ -8799,7 +8952,7 @@ FLIPBOOK.ZoomLayer = class {
             if (!down) return;
             const wasMoved = moved;
             down = false;
-            el.style.cursor = 'grab';
+            el.style.cursor = 'zoom-out';
             // Click without drag → zoom out (works on touch via the
             // synthetic click event browsers emit after a tap).
             if (!wasMoved && e && e.target && (!e.target.closest || !e.target.closest('a, button, input, select, textarea'))) {
@@ -9928,6 +10081,62 @@ FLIPBOOK.ThumbUtils = {
         return url;
     },
 
+    htmlThumbMarkup(page, imgWidth) {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = page.htmlContent.outerHTML;
+        const root = tpl.content;
+        const doc = root.ownerDocument;
+        const thumbSrc = (u) => FLIPBOOK.ThumbUtils.getThumbSrc(u, imgWidth);
+        root.querySelectorAll('script, audio, iframe, object, embed, [data-html2canvas-ignore], .r3d-wm').forEach((n) => n.remove());
+        root.querySelectorAll('[data-r3d-order-slot]').forEach((n) => n.removeAttribute('data-r3d-order-slot'));
+        root.querySelectorAll('video').forEach((v) => {
+            const poster = v.getAttribute('poster');
+            if (!poster) {
+                v.remove();
+                return;
+            }
+            const im = doc.createElement('img');
+            im.className = v.className;
+            im.setAttribute('style', (v.getAttribute('style') || '') + ';object-fit:cover');
+            im.setAttribute('src', poster);
+            v.replaceWith(im);
+        });
+        root.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+        root.querySelectorAll('img').forEach((im) => {
+            im.removeAttribute('srcset');
+            im.removeAttribute('sizes');
+            im.setAttribute('loading', 'lazy');
+            im.setAttribute('decoding', 'async');
+            const src = im.getAttribute('src');
+            if (src) im.setAttribute('src', thumbSrc(src));
+        });
+        root.querySelectorAll('[style*="cdn.shopify.com"]').forEach((n) => {
+            n.setAttribute(
+                'style',
+                n.getAttribute('style').replace(/url\((['"]?)([^'")]+)\1\)/g, (m, q, u) => 'url(' + q + thumbSrc(u) + q + ')')
+            );
+        });
+        return tpl.innerHTML;
+    },
+
+    fitHtmlThumb(box) {
+        if (!window.ResizeObserver) return;
+        if (!FLIPBOOK.ThumbUtils._htmlThumbRO) {
+            FLIPBOOK.ThumbUtils._htmlThumbRO = new ResizeObserver((entries) => {
+                entries.forEach((entry) => {
+                    const h = entry.target.clientHeight;
+                    if (h && entry.target.firstChild) entry.target.firstChild.style.transform = 'scale(' + h / 1000 + ')';
+                });
+            });
+        }
+        FLIPBOOK.ThumbUtils._htmlThumbRO.observe(box);
+    },
+
+    releaseHtmlThumb(box) {
+        if (FLIPBOOK.ThumbUtils._htmlThumbRO) FLIPBOOK.ThumbUtils._htmlThumbRO.unobserve(box);
+        box.remove();
+    },
+
     // Shared thumbnail renderer used by both the panel (grid/side) and the strip.
     // Returns a DOM element ready to append. Handles pdf / image / html pages
     // uniformly, so the two views stay in sync when the source types grow.
@@ -9959,21 +10168,21 @@ FLIPBOOK.ThumbUtils = {
         }
 
         if (page && page.htmlContent) {
-            const img = document.createElement('img');
-            if (page._htmlThumbDataUrl) {
-                img.src = page._htmlThumbDataUrl;
-            } else {
-                const renderH = Math.max(400, height * 2);
-                const renderW = Math.round((renderH * options.pageWidth) / options.pageHeight);
-                FLIPBOOK.captureHtmlPage(page, renderW, renderH, main).then((canvas) => {
-                    if (!canvas) return;
-                    try {
-                        page._htmlThumbDataUrl = canvas.toDataURL('image/jpeg', 0.8);
-                        img.src = page._htmlThumbDataUrl;
-                    } catch (e) {}
-                });
-            }
-            return img;
+            const ph = 1000;
+            const pw = Math.round((ph * options.pageWidth) / options.pageHeight);
+            const box = document.createElement('div');
+            box.className = 'flipbook-thumb-html';
+            const inner = document.createElement('div');
+            inner.className = 'flipbook-thumb-html-page';
+            inner.style.width = pw + 'px';
+            inner.style.height = ph + 'px';
+            inner.style.transform = 'scale(' + height / ph + ')';
+            inner.inert = true;
+            inner.setAttribute('aria-hidden', 'true');
+            inner.innerHTML = FLIPBOOK.ThumbUtils.htmlThumbMarkup(page, Math.max(120, Math.round((height * 2 * pw) / ph)));
+            box.appendChild(inner);
+            FLIPBOOK.ThumbUtils.fitHtmlThumb(box);
+            return box;
         }
 
         return null;
@@ -9981,7 +10190,7 @@ FLIPBOOK.ThumbUtils = {
 };
 
 // Render a page's htmlContent to a canvas via html2canvas at the given size.
-// Used by both the webgl page-flip screenshot and the thumbnail rendering.
+// Used by the webgl page-flip screenshot and print / download / share.
 // Returns a Promise<HTMLCanvasElement|null>. Loads html2canvas on demand.
 FLIPBOOK.captureHtmlPage = function (page, width, height, main, scale) {
     if (!page || !page.htmlContent) return Promise.resolve(null);
@@ -10087,7 +10296,7 @@ FLIPBOOK.Thumbnails = class {
         main.createMenuHeader(this.thumbHolder, main.strings.thumbnails, main.toggleThumbs);
 
         this.thumbHolder.addEventListener('click', (e) => {
-            if (e.target === this.thumbHolder && main._compactActive) main.closeMenus();
+            if (e.target === this.thumbHolder && main._sheetPanels) main.closeMenus();
         });
 
         this.bookmark = document.createElement('div');
@@ -10241,15 +10450,17 @@ FLIPBOOK.Thumbnails = class {
         const thumbObserver = new IntersectionObserver(
             (entries) => {
                 entries.forEach((entry) => {
-                    if (!entry.isIntersecting) return;
-
                     const el = entry.target;
+                    const th = el.instance;
 
-                    if (typeof el.instance.load === 'function') {
-                        el.instance.load();
+                    if (!entry.isIntersecting) {
+                        if (th.htmlThumb) th.unload();
+                        return;
                     }
 
-                    thumbObserver.unobserve(el);
+                    th.load();
+
+                    if (!th.htmlThumb) thumbObserver.unobserve(el);
                 });
             },
             {
@@ -10451,7 +10662,7 @@ FLIPBOOK.Thumbnails = class {
                                 main.mark(str);
                             }
                             if (--pending === 0) this.searchDone(str);
-                        });
+                        }, true);
                     });
                     if (--pending === 0) this.searchDone(str);
                 }
@@ -10673,7 +10884,7 @@ FLIPBOOK.Thumbnails = class {
         this.active = 'thumbs';
 
         const grid = isGrid && this.main.options.thumbsStyle === 'overlay';
-        const sheet = grid && this.main._compactActive;
+        const sheet = grid && this.main._sheetPanels;
         if (grid) {
             this.thumbHolder.classList.add('flipbook-thumbs-grid');
             if (this.options.rightToLeft) {
@@ -10771,7 +10982,7 @@ FLIPBOOK.Thumbnails = class {
             el.classList.toggle('flipbook-thumb-active', isActive);
 
             // Also highlight sibling thumb in the same spread
-            if (isActive && !(this.main._compactActive && next.size === 1)) {
+            if (isActive && !(this.main._sheetPanels && next.size === 1)) {
                 const spread = el.closest('.flipbook-thumb-spread');
                 if (spread) {
                     const siblings = spread.querySelectorAll('.flipbook-thumb');
@@ -10909,6 +11120,13 @@ FLIPBOOK.Thumbnail = class {
 
         this.el.appendChild(thumbImg);
         thumbImg.style.height = this.height + 'px';
+        if (thumbImg.classList.contains('flipbook-thumb-html')) this.htmlThumb = thumbImg;
+    }
+
+    unload() {
+        FLIPBOOK.ThumbUtils.releaseHtmlThumb(this.htmlThumb);
+        this.htmlThumb = null;
+        this.loaded = false;
     }
 };
 
@@ -10963,12 +11181,20 @@ FLIPBOOK.ThumbStrip = class {
         const observer = new IntersectionObserver(
             (entries) => {
                 entries.forEach((entry) => {
-                    if (!entry.isIntersecting) return;
                     const el = entry.target;
+                    if (!entry.isIntersecting) {
+                        if (el._stripHtml) {
+                            FLIPBOOK.ThumbUtils.releaseHtmlThumb(el._stripHtml);
+                            el._stripHtml = null;
+                            el._stripLoaded = false;
+                        }
+                        return;
+                    }
                     if (el._stripLoaded) return;
                     el._stripLoaded = true;
-                    this.loadThumb(el._stripIndex, el, thumbWidth, thumbHeight);
-                    observer.unobserve(el);
+                    const thumbImg = this.loadThumb(el._stripIndex, el, thumbWidth, thumbHeight);
+                    if (thumbImg && thumbImg.classList.contains('flipbook-thumb-html')) el._stripHtml = thumbImg;
+                    else observer.unobserve(el);
                 });
             },
             {
@@ -11038,6 +11264,7 @@ FLIPBOOK.ThumbStrip = class {
         const info = FLIPBOOK.ThumbUtils.getPageInfo(i, options);
         const thumbImg = FLIPBOOK.ThumbUtils.createThumbImage(page, info, options, height, this.main);
         if (thumbImg) el.appendChild(thumbImg);
+        return thumbImg;
     }
 
     show() {

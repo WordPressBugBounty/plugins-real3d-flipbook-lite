@@ -119,7 +119,7 @@ FLIPBOOK.PanZoom = class {
             return;
         }
         const t = e.touches[0];
-        if (t.target && t.target.closest && t.target.closest('a, button, input, select, textarea')) return;
+        if (FLIPBOOK.PanZoom.blocksPan(t.target)) return;
         // Cancel any in-flight momentum so the user grabs current pos.
         if (this._momentumRaf) {
             cancelAnimationFrame(this._momentumRaf);
@@ -201,7 +201,7 @@ FLIPBOOK.PanZoom = class {
             // event interactions with main.touchSwipe.
             if (e.pointerType !== 'mouse') return;
             if (e.button !== 0) return;
-            if (e.target.closest && e.target.closest('a, button, input, select, textarea')) return;
+            if (FLIPBOOK.PanZoom.blocksPan(e.target)) return;
             const us = window.getComputedStyle(e.target).userSelect;
             if (us === 'text' || us === 'all') return;
             if (this._momentumRaf) {
@@ -233,7 +233,7 @@ FLIPBOOK.PanZoom = class {
         if (this.scale <= minPanScale + 1e-6) return;
 
         // Don't hijack interaction with links/form controls.
-        if (e.target.closest && e.target.closest('a, button, input, select, textarea')) {
+        if (FLIPBOOK.PanZoom.blocksPan(e.target)) {
             return;
         }
 
@@ -513,4 +513,9 @@ FLIPBOOK.PanZoom = class {
             this._momentumRaf = null;
         }
     }
+};
+
+FLIPBOOK.PanZoom.blocksPan = function (el) {
+    if (!el || !el.closest || !el.closest('a, button, input, select, textarea')) return false;
+    return !el.closest('a.cat-card, a.cat-page') || !!el.closest('button, input, select, textarea, .r3d-slot');
 };

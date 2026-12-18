@@ -127,13 +127,23 @@ function r3d_postbox($r3d_postbox_title, $r3d_name)
 			
 			?>
 			<style>
-			#r3d-pro-hints { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; max-width: 900px; margin: 0 0 16px; padding: 14px 18px; border: 1px solid #c3d698; border-left: 4px solid #84af05; border-radius: 6px; background: #f4f9e4; }
+			#r3d-pro-hints { display: flex; align-items: center; flex-wrap: wrap; gap: 16px 28px; max-width: 980px; margin: 0 0 16px; padding: 18px 22px; border: 1px solid #c3d698; border-left: 4px solid #84af05; border-radius: 8px; background: linear-gradient(135deg, #f7fbea 0%, #eef6d6 100%); }
+			#r3d-pro-hints .r3d-pro-main { flex: 1 1 520px; min-width: 0; }
+			#r3d-pro-hints .r3d-pro-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; color: #1d2327; font-size: 15px; font-weight: 600; line-height: 1.3; }
 			#r3d-pro-hints .r3d-pro-badge { flex: none; padding: 3px 9px; border-radius: 999px; background: #84af05; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: .08em; line-height: 1.4; }
-			#r3d-pro-hints .r3d-pro-hints-text { flex: 1 1 320px; margin: 0; color: #3c434a; font-size: 13px; line-height: 1.55; }
-			#r3d-pro-hints strong { display: block; margin-bottom: 2px; color: #1d2327; font-size: 14px; }
-			#r3d-pro-hints .r3d-pro-cta { flex: none; padding: 9px 20px; border: 0; border-radius: 8px; background: #84af05; color: #fff; font-size: 13px; font-weight: 600; text-decoration: none; transition: background .2s; }
+			#r3d-pro-hints .r3d-pro-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; margin: 0; padding: 0; list-style: none; }
+			#r3d-pro-hints .r3d-pro-list li { display: flex; align-items: flex-start; gap: 10px; margin: 0; color: #50575e; font-size: 12px; line-height: 1.45; }
+			#r3d-pro-hints .r3d-pro-list .dashicons { flex: none; width: 28px; height: 28px; border-radius: 7px; background: #fff; box-shadow: 0 0 0 1px #d7e5b0; color: #5e7c03; font-size: 16px; line-height: 28px; text-align: center; }
+			#r3d-pro-hints .r3d-pro-list b { display: block; color: #1d2327; font-size: 13px; font-weight: 600; }
+			#r3d-pro-hints .r3d-pro-new { margin-left: 4px; padding: 1px 6px; border-radius: 999px; background: #fff3cd; color: #8a5a00; font-size: 10px; font-style: normal; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; vertical-align: 1px; }
+			#r3d-pro-hints .r3d-pro-side { display: flex; flex: none; flex-direction: column; align-items: center; gap: 6px; }
+			#r3d-pro-hints .r3d-pro-cta { padding: 10px 22px; border: 0; border-radius: 8px; background: #84af05; box-shadow: 0 1px 2px rgba(0,0,0,.12); color: #fff; font-size: 13px; font-weight: 600; text-align: center; text-decoration: none; transition: background .2s; }
 			#r3d-pro-hints .r3d-pro-cta:hover, #r3d-pro-hints .r3d-pro-cta:focus { background: #719504; color: #fff; }
 			#r3d-pro-hints .r3d-pro-cta:focus { outline: 0; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #5e7c03; }
+			#r3d-pro-hints .r3d-pro-compare { color: #5e7c03; font-size: 12px; text-decoration: underline; }
+			#r3d-pro-hints .r3d-pro-compare:hover, #r3d-pro-hints .r3d-pro-compare:focus { color: #3f5402; }
+			#r3d-pro-hints .r3d-pro-price { color: #646970; font-size: 11px; }
+			@media (max-width: 782px) { #r3d-pro-hints .r3d-pro-list { grid-template-columns: 1fr; } #r3d-pro-hints .r3d-pro-side { flex: 1 1 100%; } }
 			#r3d-lp-lightbox.is-try .r3d-lp-box { width: min(1400px, 100%); height: 100%; }
 			#r3d-lp-lightbox .r3d-lp-buy { flex: none; padding: 9px 18px; border-radius: 8px; background: #84af05; color: #fff; font-size: 13px; font-weight: 600; line-height: 1.2; text-decoration: none; }
 			#r3d-lp-lightbox .r3d-lp-buy:hover, #r3d-lp-lightbox .r3d-lp-buy:focus { background: #719504; color: #fff; }
@@ -148,12 +158,20 @@ function r3d_postbox($r3d_postbox_title, $r3d_name)
 			@keyframes r3d-try-spin { to { transform: rotate(360deg); } }
 			</style>
 			<div id="r3d-pro-hints">
-				<span class="r3d-pro-badge" aria-hidden="true"><?php esc_html_e('PRO', 'real3d-flipbook-lite'); ?></span>
-				<p class="r3d-pro-hints-text">
-					<strong><?php esc_html_e('Get more from your flipbook with PRO', 'real3d-flipbook-lite'); ?></strong>
-					<?php esc_html_e('PRO renders pages in 4K so they stay sharp at full zoom. For PDFs it also keeps links clickable and adds full-text search.', 'real3d-flipbook-lite'); ?>
-				</p>
-				<a class="r3d-pro-cta" data-r3d-try data-label-book="<?php esc_attr_e('Preview this flipbook in PRO', 'real3d-flipbook-lite'); ?>" data-label-empty="<?php esc_attr_e('Try your PDF or images in PRO', 'real3d-flipbook-lite'); ?>" href="<?php echo esc_url('https://real3dflipbook.com/lite-vs-pro/?utm_source=wp-lite&utm_medium=plugin&utm_campaign=upgrade&utm_content=editor-notice#try'); ?>" target="_blank"><?php esc_html_e('Preview this flipbook in PRO', 'real3d-flipbook-lite'); ?></a>
+				<div class="r3d-pro-main">
+					<p class="r3d-pro-head"><span class="r3d-pro-badge" aria-hidden="true"><?php esc_html_e('PRO', 'real3d-flipbook-lite'); ?></span><?php esc_html_e('Get more from your flipbook with PRO', 'real3d-flipbook-lite'); ?></p>
+					<ul class="r3d-pro-list">
+					<li><span class="dashicons dashicons-lock" aria-hidden="true"></span><span><b><?php esc_html_e('Members-only and paid flipbooks', 'real3d-flipbook-lite'); ?> <em class="r3d-pro-new"><?php esc_html_e('New', 'real3d-flipbook-lite'); ?></em></b><?php esc_html_e('Logged-in users, one role or WooCommerce buyers', 'real3d-flipbook-lite'); ?></span></li>
+					<li><span class="dashicons dashicons-search" aria-hidden="true"></span><span><b><?php esc_html_e('Sharp 4K zoom', 'real3d-flipbook-lite'); ?></b><?php esc_html_e('Fine print stays crisp at full zoom', 'real3d-flipbook-lite'); ?></span></li>
+					<li><span class="dashicons dashicons-admin-links" aria-hidden="true"></span><span><b><?php esc_html_e('Clickable PDF links and search', 'real3d-flipbook-lite'); ?></b><?php esc_html_e('Links work, readers search every page', 'real3d-flipbook-lite'); ?></span></li>
+					<li><span class="dashicons dashicons-admin-appearance" aria-hidden="true"></span><span><b><?php esc_html_e('Your brand, your toolbar', 'real3d-flipbook-lite'); ?></b><?php esc_html_e('Layouts, skins, colors, icons and buttons', 'real3d-flipbook-lite'); ?></span></li>
+					</ul>
+				</div>
+				<div class="r3d-pro-side">
+					<a class="r3d-pro-cta" data-r3d-try data-label-book="<?php esc_attr_e('Preview this flipbook in PRO', 'real3d-flipbook-lite'); ?>" data-label-empty="<?php esc_attr_e('Try your PDF or images in PRO', 'real3d-flipbook-lite'); ?>" href="<?php echo esc_url('https://real3dflipbook.com/lite-vs-pro/?utm_source=wp-lite&utm_medium=plugin&utm_campaign=upgrade&utm_content=editor-notice#try'); ?>" target="_blank"><?php esc_html_e('Preview this flipbook in PRO', 'real3d-flipbook-lite'); ?></a>
+					<a class="r3d-pro-compare" href="<?php echo esc_url('https://real3dflipbook.com/lite-vs-pro/?utm_source=wp-lite&utm_medium=plugin&utm_campaign=upgrade&utm_content=editor-notice-compare'); ?>" target="_blank"><?php esc_html_e('Compare Lite and PRO', 'real3d-flipbook-lite'); ?></a>
+					<span class="r3d-pro-price"><?php esc_html_e('From $49/year · 30-day money-back', 'real3d-flipbook-lite'); ?></span>
+				</div>
 			</div>
 			<?php
 			

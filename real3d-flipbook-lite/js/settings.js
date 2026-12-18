@@ -136,6 +136,14 @@ function r3d_escAttr(value) {
           "PDF.js Viewer",
           "Render shortcode <code>[pdfjs-viewer url='...']</code> with Real3D Flipbook",
         ],
+        
+        [
+          "collectStats",
+          "checkbox",
+          "Collect stats",
+          "Count views, pages read, downloads and clicks in your own database. No cookies or personal data.",
+        ],
+        
       ],
       advanced: [
         ],
@@ -355,6 +363,24 @@ function r3d_escAttr(value) {
         addOption(key, ...argsArray);
       });
     }
+
+    $('<a href="#" class="button button-secondary">Reset stats</a>')
+      .insertAfter("select[name='collectStats']")
+      .css("margin-left", "8px")
+      .click(function (e) {
+        e.preventDefault();
+        if (!confirm("Delete the stats of all flipbooks?")) return;
+        var b = $(this);
+        $.post(
+          "admin-ajax.php",
+          { action: "r3d_stats_reset", security: window.r3d_nonce[0] },
+          function () {
+            b.text("Stats deleted");
+          }
+        ).fail(function () {
+          alert("Error");
+        });
+      });
 
     (function () {
       var hardCover = $("select[name='hardCover']");
@@ -717,6 +743,8 @@ function r3d_escAttr(value) {
         8: '<rect class="p" x="15" y="7" width="14" height="13" rx="1"/><rect x="13" y="22.5" width="18" height="3.5" rx="1.75"/>',
         9: '<rect class="p" x="18" y="8" width="14" height="14" rx="1"/><rect x="3" y="3" width="4" height="24" rx="1"/>',
         10: '<rect class="p" x="12" y="8" width="14" height="14" rx="1"/><rect x="37" y="3" width="4" height="24" rx="1"/>',
+        11: '<rect class="p" x="15" y="10" width="14" height="13" rx="1"/><rect x="3" y="3" width="38" height="4.5" rx="1"/><rect class="w" x="5" y="4.8" width="5" height="0.9"/><rect class="w" x="18" y="4.8" width="8" height="0.9"/><rect class="w" x="34" y="4.8" width="5" height="0.9"/>',
+        12: '<rect class="p" x="15" y="7" width="14" height="13" rx="1"/><rect x="3" y="22.5" width="38" height="4.5" rx="1"/><rect class="w" x="5" y="24.3" width="5" height="0.9"/><rect class="w" x="18" y="24.3" width="8" height="0.9"/><rect class="w" x="34" y="24.3" width="5" height="0.9"/>',
       };
       r3dPicker(
         $("#r3d-pick-layout"),
@@ -732,6 +760,8 @@ function r3d_escAttr(value) {
           ["8", "Pill"],
           ["9", "Left rail"],
           ["10", "Right rail"],
+          ["11", "Top split bar"],
+          ["12", "Bottom split bar"],
         ].map(function (layout) {
           return {
             value: layout[0],

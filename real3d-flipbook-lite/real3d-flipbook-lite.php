@@ -4,7 +4,7 @@
 	Plugin Name: Real3D Flipbook Lite
 	Plugin URI: https://real3dflipbook.com/wordpress/
 	Description: Realistic 3D FlipBook, PDF Viewer, PDF Embedder - create realistic 3D flipbook from PDF or images. 
-	Version: 5.9
+	Version: 5.10
 	Author: creativeinteractivemedia
 	Author URI: https://real3dflipbook.com/
 	License: GPLv2 or later
@@ -22,16 +22,12 @@ if (!defined('ABSPATH')) {
 if (!function_exists('r3d_lite_pro_active')) {
 	function r3d_lite_pro_active() {
 		$pro = 'real3d-flipbook/real3d-flipbook.php';
-		if (in_array($pro, (array) get_option('active_plugins', array()), true)) {
-			return true;
-		}
-		if (is_multisite()) {
+		$active = in_array($pro, (array) get_option('active_plugins', array()), true);
+		if (!$active && is_multisite()) {
 			$network = (array) get_site_option('active_sitewide_plugins', array());
-			if (isset($network[$pro])) {
-				return true;
-			}
+			$active = isset($network[$pro]);
 		}
-		return false;
+		return $active && !get_option('r3d_pro_unlicensed');
 	}
 }
 // Shared core helpers (r3dfb_getDefaults, r3d_array_merge_deep, …) live only in Lite.
@@ -60,6 +56,7 @@ if (!function_exists('r3d_fs')) {
 				'is_premium'          => false,
 				'has_addons'          => false,
 				'has_paid_plans'      => false,
+				'anonymous_mode'      => true,
 				'menu'                => array(
 					'slug'           => 'edit.php?post_type=r3d',
 					'account'        => false,
@@ -77,7 +74,7 @@ if (!function_exists('r3d_fs')) {
 	do_action('r3d_fs_loaded');
 }
 
-define('REAL3D_FLIPBOOK_VERSION', '5.9');
+define('REAL3D_FLIPBOOK_VERSION', '5.10');
 define('REAL3D_FLIPBOOK_FILE', __FILE__);
 
 include_once(plugin_dir_path(__FILE__) . '/includes/Real3DFlipbook.php');

@@ -4,7 +4,7 @@ Donate link: https://real3dflipbook.com/wordpress/
 Tags: flipbook, flip book, pdf viewer, pdf embed, pdf embedder
 Requires at least: 5.0
 Tested up to: 7.1
-Stable tag: 5.9
+Stable tag: 5.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -85,6 +85,7 @@ When you need more, [Real3D Flipbook PRO](https://real3dflipbook.com/lite-vs-pro
 * **Toolbar and UI customization** – 7 layouts, 3 skins, custom colors, icons and buttons
 * **Google Analytics and deep links** to any page
 * **Separate settings for phones** and shared defaults for all flipbooks
+* **Members-only and purchase-only flipbooks** – only logged-in users, one role or WooCommerce buyers can read them, with every file checked on each request
 
 [See Lite and PRO side by side](https://real3dflipbook.com/lite-vs-pro/?utm_source=wp-lite&utm_medium=readme&utm_campaign=upgrade&utm_content=readme-pro-section) – the same PDF in both, and you can test your own. Plans start at $49/year with a 30-day money-back guarantee, and your flipbooks and settings carry over.
 
@@ -187,6 +188,21 @@ Post in the [support forum](https://wordpress.org/support/plugin/real3d-flipbook
 
 == Changelog ==
 
+= 5.10 =
+* Security and stability fixes - update recommended
+* New: Views (30 days) column in the flipbook list
+* Change: the one-time page turn hint shows only on touch devices
+* Change: Scroll view mode shows pages wider on wide screens (80% of the flipbook width, up to 1000 px)
+* Fix: phones show the side arrows when the Previous and Next toolbar buttons are turned off
+* Fix: links and buttons on pages did not work in one-page view
+* Fix: click and wheel zoom go to the cursor while thumbnails or contents are open
+* Fix: Up, Down, Page Up, Page Down, Home and End scrolled the web page and turned pages at the same time
+* Fix: a scrollbar could flash on the web page during page turns when the flipbook fills the window
+* Fix: the toolbar wrapped into several rows on narrow desktop windows
+* Fix: the page number's OK button showed on phones on some themes
+* Fix: a page could stay partly lifted after the cursor left its corner
+* Fix: flipbooks showed as shortcode text after a PRO license ended
+
 = 5.9 =
 * Security and stability fixes - update recommended
 * New: the toolbar follows common PDF viewer conventions - the page counter sits between Previous and Next, and search, bookmarks and table of contents open in side panels with one shared look
@@ -254,8 +270,11 @@ Post in the [support forum](https://wordpress.org/support/plugin/real3d-flipbook
 
 == Upgrade Notice ==
 
+= 5.10 =
+Security and stability fixes - update recommended. Also a Views column in the flipbook list and fixes for one-page view links, keyboard scrolling and zoom.
+
 = 5.9 =
-Security and stability fixes - update recommended. Also a toolbar laid out like a PDF viewer, a page turn hint and a Pages sheet on phones.
+Security and stability fixes - update recommended. The toolbar follows common PDF viewer conventions, with side panels for search, bookmarks and table of contents and a full-screen Pages sheet on phones.
 
 = 5.8 =
 New flipbooks show up in the block and in Insert Flipbook right after the first save, imports keep every flipbook, and reader actions are sent as browser events that analytics tools can track.

@@ -245,6 +245,11 @@ FLIPBOOK.Book3 = class extends FLIPBOOK.Book {
             return;
         }
 
+        if (typeof x === 'number' && typeof y === 'number' && this.main.wrapper) {
+            const wr = this.main.wrapper.getBoundingClientRect();
+            x += wr.left;
+            y += wr.top - (this.main.bookVerticalPadding || 0);
+        }
         x = x || 0;
         y = y || 0;
         time = time || 0;

@@ -908,6 +908,11 @@ FLIPBOOK.BookSwipe = class extends FLIPBOOK.Book {
         // counter-shrink); the commit timer below re-applies on settle.
         this._resetRealSize();
 
+        if (typeof x === 'number' && typeof y === 'number' && this.main.wrapper) {
+            const wr = this.main.wrapper.getBoundingClientRect();
+            x += wr.left;
+            y += wr.top - (this.main.bookVerticalPadding || 0);
+        }
         x = x || 0;
         y = y || 0;
 

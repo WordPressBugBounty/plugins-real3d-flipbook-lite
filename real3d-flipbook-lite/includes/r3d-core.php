@@ -186,6 +186,7 @@ if (!function_exists("r3dfb_getDefaults")) {
 			'zIndex' => 'auto',
 			'preloaderText' => '',
 			'googleAnalyticsTrackingCode' => '',
+			'collectStats' => 'true',
 			'pdfBrowserViewerIfIE' => 'false',
 			'modeMobile' => '',
 			'viewModeMobile' => '',

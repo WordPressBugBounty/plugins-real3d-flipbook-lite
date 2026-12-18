@@ -169,9 +169,14 @@ class R3D_Post_Type
 	public function deleted_post($post_id)
 	{
 		$post = get_post($post_id);
-		$current_id = get_post_meta($post_id, 'flipbook_id', true);
+		$current_id = absint(get_post_meta($post_id, 'flipbook_id', true));
 
 		if ($current_id) {
+
+			$r3d_owner = get_option('real3dflipbook_' . $current_id);
+			if (is_array($r3d_owner) && !empty($r3d_owner['post_id']) && (int) $r3d_owner['post_id'] !== (int) $post_id && get_post_status($r3d_owner['post_id'])) {
+				return;
+			}
 
 			$real3dflipbooks_ids = get_option('real3dflipbooks_ids');
 			delete_option('real3dflipbook_' . (string)$current_id);
@@ -204,6 +209,10 @@ class R3D_Post_Type
 
 		$post_id = (isset($_GET['post']) ? absint($_GET['post']) : absint($_POST['post']));
 
+		if (!current_user_can('edit_post', $post_id)) {
+			wp_die(esc_html__('Sorry, you are not allowed to duplicate this item.', 'real3d-flipbook-lite'));
+		}
+
 		$post = get_post($post_id);
 
 		$current_user = wp_get_current_user();
@@ -211,7 +220,7 @@ class R3D_Post_Type
 
 		if (isset($post) && $post != null) {
 
-			$current_id = get_post_meta($post_id, 'flipbook_id', true);
+			$current_id = absint(get_post_meta($post_id, 'flipbook_id', true));
 
 			$current = get_option('real3dflipbook_' . $current_id);
 
@@ -225,6 +234,9 @@ class R3D_Post_Type
 			$new["id"] = $new_id;
 			$new["name"] = $current["name"] . " (copy)";
 			$new["date"] = current_time('mysql');
+			if (isset($new['bookId'])) {
+				$new['bookId'] = (string) $new_id;
+			}
 
 			array_push($real3dflipbooks_ids, $new_id);
 			update_option('real3dflipbooks_ids', $real3dflipbooks_ids);
@@ -260,6 +272,11 @@ class R3D_Post_Type
 
 	public function duplicate_post_link($actions, $post)
 	{
+		
+		if (isset(get_current_screen()->post_type) && 'r3d' == get_current_screen()->post_type) {
+			$actions['r3d_stats'] = '<a href="' . esc_url('https://real3dflipbook.com/lite-vs-pro/?utm_source=wp-lite&utm_medium=plugin&utm_campaign=upgrade&utm_content=stats') . '" target="_blank">' . esc_html__('Stats', 'real3d-flipbook-lite') . ' (PRO)</a>';
+		}
+		
 		return $actions;
 	}
 
@@ -273,9 +290,15 @@ class R3D_Post_Type
 			'cover' => esc_html__('Cover', 'real3d-flipbook-lite'),
 			'title'     => esc_html__('Title', 'real3d-flipbook-lite'),
 			'shortcode' => esc_html__('Shortcode', 'real3d-flipbook-lite'),
+			'views'     => esc_html__('Views (30 days)', 'real3d-flipbook-lite'),
 			'date'      => esc_html__('Date', 'real3d-flipbook-lite'),
 			'author'      => esc_html__('Author', 'real3d-flipbook-lite')
 		);
+
+		$global = get_option('real3dflipbook_global');
+		if (is_array($global) && isset($global['collectStats']) && 'false' === $global['collectStats']) {
+			unset($columns['views']);
+		}
 
 		return $columns;
 	}
@@ -296,6 +319,10 @@ class R3D_Post_Type
 		switch ($column_name) {
 			case 'shortcode':
 				echo '<code>[real3dflipbook id="' . esc_attr($id) . '"]</code>  <div id="' . esc_attr($id) . '" class="button-secondary copy-shortcode">Copy</div>';
+				break;
+
+			case 'views':
+				echo esc_html(number_format_i18n(r3d_stats_views($id)));
 				break;
 
 			case 'cover':

@@ -1,12 +1,100 @@
 "use strict";
 (function () {
+  function parseOptions(el) {
+    if (!el) return null;
+    try {
+      var parsed = JSON.parse(el.textContent);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function startStats() {
+    if (!window.r3d || !r3d.ajax_url || !navigator.sendBeacon) return;
+
+    var queue = [];
+    var ids = {};
+    var idCount = 0;
+    var seen = {};
+    var counters = {
+      flipbook_pdf_download: "download",
+      flipbook_print: "print",
+      flipbook_share: "share",
+      flipbook_page_video_play: "video",
+      flipbook_audio_play: "audio",
+    };
+
+    function flush() {
+      if (!queue.length) return;
+      var body = new URLSearchParams();
+      body.append("action", "r3d_stats");
+      body.append("d", JSON.stringify(queue));
+      navigator.sendBeacon(r3d.ajax_url, body);
+      queue = [];
+      ids = {};
+      idCount = 0;
+    }
+
+    function add(id, event, page, label) {
+      if (!ids[id]) {
+        if (idCount === 10) flush();
+        ids[id] = 1;
+        idCount++;
+      }
+      queue.push(label ? [id, event, page, label] : [id, event, page]);
+      if (queue.length === 100) flush();
+    }
+
+    function addPages(id, value) {
+      String(value).split("-").forEach(function (p) {
+        p = parseInt(p, 10);
+        if (p > 0 && !seen[id][p]) {
+          seen[id][p] = 1;
+          add(id, "page", p);
+        }
+      });
+    }
+
+    window.addEventListener("r3d-event", function (e) {
+      var d = e.detail || {};
+      var id = parseInt(d.id, 10);
+      if (!(id > 0)) return;
+
+      if (d.event === "flipbook_open") {
+        seen[id] = {};
+        add(id, "open", 0);
+        addPages(id, d.page_number);
+      } else if (!seen[id]) {
+        return;
+      } else if (d.event === "flipbook_page_view") {
+        addPages(id, d.page_number);
+      } else if (
+        d.event === "flipbook_page_link_click" ||
+        d.event === "flipbook_hotspot_click"
+      ) {
+        var label = d.url || (d.target_page ? "page " + d.target_page : d.label);
+        add(id, "click", 0, String(label || "").slice(0, 100));
+      } else if (counters[d.event]) {
+        add(id, counters[d.event], 0);
+      }
+    });
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") flush();
+    });
+    window.addEventListener("pagehide", flush);
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     var books = document.querySelectorAll(".real3dflipbook");
     if (books.length > 0) {
       var globalScript = document.getElementById(
         "real3dflipbook-global-options"
       );
-      var o_global = globalScript ? JSON.parse(globalScript.textContent) : {};
+      var o_global = parseOptions(globalScript) || {};
+
+      if (String(o_global.collectStats) !== "false") startStats();
 
       var claimedTriggers = [];
 
@@ -17,9 +105,11 @@
 
         if (!configScript) return;
 
-        var o = JSON.parse(configScript.textContent);
+        var o = parseOptions(configScript);
+        if (!o) return;
 
         function convertStrings(obj) {
+          if (!obj || typeof obj !== "object") return;
           Object.keys(obj).forEach(function (key) {
             var value = obj[key];
             if (
@@ -61,6 +151,7 @@
         }
 
         function decode(obj) {
+          if (!obj || typeof obj !== "object") return obj;
           Object.keys(obj).forEach(function (key) {
             if (typeof obj[key] === "string")
               obj[key] = r3d_stripslashes(obj[key]);

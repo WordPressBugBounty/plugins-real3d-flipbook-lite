@@ -61,6 +61,8 @@
         limitQuantity: 'Up to {n} per item.',
         invalidQuantity: 'Enter a whole number.',
         close: 'Close',
+        previousPhoto: 'Previous photo',
+        nextPhoto: 'Next photo',
         empty: 'Nothing selected yet. Open a product and enter quantities.',
         selectedFilterEmpty: 'Nothing selected yet.',
         priceOnRequest: 'Price on request',
@@ -102,11 +104,18 @@
         rateLimited: 'Too many orders, try again later.',
         linesChanged: 'Some lines changed. Check the marked rows and send again.',
         newOrder: 'Start a new order',
+        sendWhatsApp: 'Send order on WhatsApp',
+        whatsappOrder: 'Order {number}',
+        whatsappMore: '+ {n} more lines',
         addedToOrder: 'Added to order · {n}',
         viewOrder: 'View order',
         inOrder: 'In order · {n}',
         decreaseQuantity: 'Decrease quantity',
-        increaseQuantity: 'Increase quantity'
+        increaseQuantity: 'Increase quantity',
+        soldOut: 'Sold out',
+        updateOrder: 'Update order',
+        addedLines: 'Added to order · {text}',
+        updatedLines: 'Order updated · {text}'
     };
 
     var STATE_FIELDS = ['name', 'company', 'phone', 'email', 'deliveryState', 'gstin', 'note'];
@@ -155,6 +164,16 @@
         var hit = null;
         (tiers || []).forEach(function (t) { if (qty >= t.min) hit = t; });
         return hit;
+    }
+
+    function atLeastMin(line, q) {
+        var min = line.moq || 1;
+        return q > 0 && q < min ? min : q;
+    }
+
+    function stepQuantity(line, delta) {
+        var q = line.quantity + delta;
+        return delta < 0 && q < (line.moq || 1) ? 0 : q;
     }
 
     function toCents(price) {
@@ -234,6 +253,21 @@
         });
     }
 
+    function bookIcon(btn, from, name, reverse, d) {
+        var book = null;
+        for (var n = from; n && !book && FLIPBOOK.getBook; n = n.parentElement) book = FLIPBOOK.getBook(n);
+        if (!book && FLIPBOOK.books) {
+            for (var id in FLIPBOOK.books) {
+                var m = FLIPBOOK.books[id] && FLIPBOOK.books[id].main;
+                if (m && m.createSVGIcon) { book = m; break; }
+            }
+        }
+        var svg = book && book.createSVGIcon ? book.createSVGIcon(name, reverse) : null;
+        btn.textContent = '';
+        if (svg) { btn.appendChild(svg); return; }
+        btn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="' + d + '"/></svg>';
+    }
+
     function el(tag, className, text) {
         var node = document.createElement(tag);
         if (className) node.className = className;
@@ -274,6 +308,7 @@
             if (!/^\d+$/.test(id)) return;
             if (allowed && allowed.indexOf(id) === -1) return;
             var item = { id: id, title: String(v.title || ''), sku: String(v.sku || ''), available: v.available !== false, price: v.price };
+            if (typeof v.image === 'string' && /^https?:\/\//.test(v.image)) item.image = v.image;
             if (v.tiers !== undefined) {
                 item.tiers = cleanTiers(v.tiers);
                 item.moq = item.tiers.length ? item.tiers[0].min : 1;
@@ -286,6 +321,45 @@
         return out;
     }
 
+    function linkHandle(href) {
+        if (typeof href !== 'string') return '';
+        if (href.indexOf('addtocart:') === 0) return href.slice(10).toLowerCase();
+        return handleFromUrl(href);
+    }
+
+    function preloadWindow(order, handles, ahead) {
+        var last = -1;
+        handles.forEach(function (h) { last = Math.max(last, order.indexOf(h)); });
+        var next = last === -1 ? [] : order.slice(last + 1, last + 1 + ahead);
+        return next.concat(handles);
+    }
+
+    function sheetStep(v, q, delta) {
+        return atLeastMin(v, stepQuantity({ quantity: q, moq: v.moq }, delta));
+    }
+
+    function sheetTotal(variants, draft) {
+        var units = 0, cents = null;
+        variants.forEach(function (v) {
+            var q = draft[v.id] || 0;
+            if (!q) return;
+            units += q;
+            var t = q >= (v.moq || 1) ? tierFor(v.tiers, q) : null;
+            if (t) cents = (cents || 0n) + toCents(t.price) * BigInt(q);
+        });
+        return { units: units, amount: cents === null ? null : centsToString(cents) };
+    }
+
+    function sheetText(productTitle, lines, countText) {
+        if (lines.length === 1 && !lines[0].title) return productTitle + ' × ' + lines[0].quantity;
+        if (lines.length <= 2) {
+            return productTitle + ' · ' + lines.map(function (l) { return (l.title || productTitle) + ' × ' + l.quantity; }).join(', ');
+        }
+        var units = 0;
+        lines.forEach(function (l) { units += l.quantity; });
+        return productTitle + ' · ' + countText(units, lines.length);
+    }
+
     FLIPBOOK.OrderPanel = class {
         constructor(config, transport, strings) {
             this.config = config || {};
@@ -293,6 +367,7 @@
             this.maxLines = Number(this.config.maxLines) || 100;
             this.request = this.config.mode === 'request';
             this.inline = this.request && this.config.inline === true;
+            this.compact = this.request && this.config.compact && typeof this.config.compact === 'object' ? this.config.compact : null;
             this.slots = [];
             this.maxQuantity = Number(this.config.maxQuantity) || (this.request ? 9999 : 999);
             this.tax = this.request && this.config.tax && this.config.tax.mode === 'india_gst' ? this.config.tax : null;
@@ -302,6 +377,9 @@
             this.products = Array.isArray(this.config.products) ? this.config.products : [];
             this.byHandle = new Map();
             this.products.forEach(function (p) { if (p && p.handle) this.byHandle.set(String(p.handle).toLowerCase(), p); }, this);
+            this.order = Array.from(this.byHandle.keys());
+            this.preloadQueue = [];
+            this.preloadMax = Math.min(Number(transport && transport.preloadMax) || 0, 50);
             this.strings = Object.assign({}, DEFAULTS);
             var s = strings || {};
             Object.keys(DEFAULTS).forEach(function (k) {
@@ -344,6 +422,8 @@
 
             this.root = document.createElement('dialog');
             this.root.className = 'r3d-order-panel';
+            this.root.tabIndex = -1;
+            this.root.addEventListener('keydown', (e) => { if (e.key !== 'Tab' && e.key !== 'Escape') e.stopPropagation(); });
             this.root.setAttribute('aria-label', st.orderTitle);
             this.root.addEventListener('close', () => {
                 if (this.returnFocus && this.returnFocus.focus) { try { this.returnFocus.focus(); } catch (e) { /* gone */ } }
@@ -356,6 +436,7 @@
             closeBtn.type = 'button';
             closeBtn.setAttribute('aria-label', st.close);
             closeBtn.textContent = '×';
+            this.closeBtn = closeBtn;
             closeBtn.addEventListener('click', () => this.close());
             head.appendChild(this.title);
             head.appendChild(closeBtn);
@@ -384,6 +465,7 @@
             foot.appendChild(this.priceNote);
             foot.appendChild(this.actions);
             if (this.request) this.root.classList.add('is-request');
+            if (this.compact) this.root.classList.add('is-compact');
 
             this.root.appendChild(head);
             this.root.appendChild(controls);
@@ -392,14 +474,317 @@
             this.root.appendChild(foot);
             document.body.appendChild(this.root);
 
+            if (this.inline) this.buildSheet();
+
             this.renderList();
             this.renderFooter();
             this.renderCount();
         }
 
+        buildSheet() {
+            var st = this.strings;
+            var sh = this.sheet = document.createElement('dialog');
+            sh.className = 'r3d-order-sheet';
+            sh.tabIndex = -1;
+            sh.addEventListener('keydown', (e) => { if (e.key !== 'Tab' && e.key !== 'Escape') e.stopPropagation(); });
+            var head = el('div', 'r3d-order-head');
+            this.sheetTitle = el('h2', 'r3d-order-title', '');
+            var closeBtn = el('button', 'r3d-order-close', '×');
+            this.sheetClose = closeBtn;
+            closeBtn.type = 'button';
+            closeBtn.setAttribute('aria-label', st.close);
+            closeBtn.addEventListener('click', () => this.closeSheet());
+            head.appendChild(this.sheetTitle);
+            head.appendChild(closeBtn);
+            this.sheetBody = el('div', 'r3d-order-sheet-body');
+            var foot = el('div', 'r3d-order-sheet-foot');
+            this.sheetSum = el('div', 'r3d-order-sheet-sum');
+            this.sheetMsg = el('div', 'r3d-order-qty-error');
+            this.sheetBtn = el('button', 'r3d-order-btn is-primary', st.addToOrder);
+            this.sheetBtn.type = 'button';
+            this.sheetBtn.addEventListener('click', () => this.applySheet());
+            foot.appendChild(this.sheetSum);
+            foot.appendChild(this.sheetMsg);
+            foot.appendChild(this.sheetBtn);
+            sh.appendChild(head);
+            sh.appendChild(this.sheetBody);
+            sh.appendChild(foot);
+            sh.addEventListener('cancel', (e) => { e.preventDefault(); this.closeSheet(); });
+            sh.addEventListener('click', (e) => { if (e.target === sh) this.closeSheet(); });
+            sh.addEventListener('close', () => {
+                if (sh.open) return;
+                var t = this.sheetState && this.sheetState.trigger;
+                this.sheetState = null;
+                if (t && t.focus && document.contains(t)) { try { t.focus(); } catch (e) { /* gone */ } }
+            });
+            document.body.appendChild(sh);
+            if (typeof IntersectionObserver === 'undefined') return;
+            var steps = [];
+            for (var i = 0; i <= 100; i++) steps.push(i / 100);
+            new IntersectionObserver(function (entries) {
+                var r = entries[entries.length - 1].intersectionRect, ds = document.documentElement.style;
+                if (!r.height) return;
+                ds.setProperty('--r3d-vis-top', Math.round(r.top) + 'px');
+                ds.setProperty('--r3d-vis-bottom', Math.round(Math.max(0, window.innerHeight - r.bottom)) + 'px');
+            }, { threshold: steps }).observe(document.documentElement);
+        }
+
+        openCard(handle, link, target) {
+            var h = String(handle || '').toLowerCase();
+            var photo = this.inline && target && target.closest ? target.closest('.cat-card img') : null;
+            if (photo && photo.src) { this.openPhoto(photo); return; }
+            if (!this.inline || this.state !== 'editing' || !this.byHandle.has(h)) { this.openAt(h, link); return; }
+            var href = link && link.getAttribute ? link.getAttribute('href') || '' : '';
+            var m = href.match(/[?&]variant=(\d+)/);
+            var cell = link && link.closest ? link.closest('.cat-cell') : null;
+            var slot = cell && cell.querySelector('[data-r3d-order-slot]');
+            this.openSheet(h, m ? m[1] : '', link, slot && slot._r3dSlot ? slot._r3dSlot.pick : '');
+        }
+
+        openPhoto(img) {
+            if (!this.photo) {
+                var d = this.photo = document.createElement('dialog');
+                d.className = 'r3d-order-photo';
+                d.tabIndex = -1;
+                this.photoImg = el('img', '');
+                this.photoImg.alt = '';
+                this.photoImg.draggable = false;
+                this.photoImg.addEventListener('load', () => this.fitPhoto());
+                window.addEventListener('resize', () => { if (d.open) this.fitPhoto(); });
+                var x = el('button', 'r3d-order-close');
+                bookIcon(x, img, 'close', false, 'M6 6l12 12M18 6L6 18');
+                x.type = 'button';
+                x.setAttribute('aria-label', this.strings.close);
+                var prev = this.photoPrev = el('button', 'r3d-order-photo-nav r3d-order-photo-prev');
+                var next = this.photoNext = el('button', 'r3d-order-photo-nav r3d-order-photo-next');
+                bookIcon(prev, img, 'next', true, 'M15.5 5l-7 7 7 7');
+                bookIcon(next, img, 'next', false, 'M8.5 5l7 7-7 7');
+                prev.type = next.type = 'button';
+                prev.setAttribute('aria-label', this.strings.previousPhoto);
+                next.setAttribute('aria-label', this.strings.nextPhoto);
+                prev.addEventListener('click', (e) => { e.stopPropagation(); this.stepPhoto(-1); });
+                next.addEventListener('click', (e) => { e.stopPropagation(); this.stepPhoto(1); });
+                d.appendChild(this.photoImg);
+                d.appendChild(prev);
+                d.appendChild(next);
+                d.appendChild(x);
+                d.addEventListener('click', (e) => { if (e.target !== this.photoImg && !this.photoSwiped) d.close(); this.photoSwiped = false; });
+                d.addEventListener('keydown', (e) => {
+                    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); this.stepPhoto(e.key === 'ArrowLeft' ? -1 : 1); }
+                    if (e.key !== 'Tab' && e.key !== 'Escape') e.stopPropagation();
+                });
+                var sx = null;
+                d.addEventListener('pointerdown', (e) => { sx = e.clientX; this.photoSwiped = false; });
+                d.addEventListener('pointerup', (e) => {
+                    if (sx === null) return;
+                    var dx = e.clientX - sx;
+                    sx = null;
+                    if (Math.abs(dx) > 40 && this.photoList.length > 1) { this.photoSwiped = true; this.stepPhoto(dx > 0 ? -1 : 1); }
+                });
+                document.body.appendChild(d);
+            }
+            var cell = img.closest('.cat-cell') || img.closest('.cat-card');
+            var thumbs = cell ? [].slice.call(cell.querySelectorAll('.cat-order-thumb[data-r3d-image]')) : [];
+            var main = img.currentSrc || img.src;
+            this.photoList = [main];
+            this.photoIndex = 0;
+            if (thumbs.length > 1 && thumbs.indexOf(img) === -1) {
+                this.photoList = thumbs.map((t) => t.getAttribute('data-r3d-image'));
+                this.photoIndex = Math.max(0, thumbs.findIndex((t) => t.classList.contains('is-active')));
+                this.photoList[this.photoIndex] = main;
+            }
+            this.photoAlt = img.alt || '';
+            this.photo.classList.toggle('has-nav', this.photoList.length > 1);
+            this.showPhoto();
+            if (!this.photo.open) { this.photo.showModal(); this.photo.focus(); }
+            this.fitPhoto();
+        }
+
+        fitPhoto() {
+            var i = this.photoImg, d = this.photo, w = i.naturalWidth, h = i.naturalHeight;
+            if (!w || !h || !d.open) return;
+            var cs = getComputedStyle(d);
+            var bw = d.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+            var bh = d.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+            var k = Math.min(bw / w, bh / h);
+            i.style.width = w * k + 'px';
+            i.style.height = h * k + 'px';
+        }
+
+        stepPhoto(dir) {
+            var n = this.photoList.length;
+            if (n < 2) return;
+            this.photoIndex = (this.photoIndex + dir + n) % n;
+            this.showPhoto();
+        }
+
+        showPhoto() {
+            var small = this.photoList[this.photoIndex];
+            var large = String(small).replace(/([?&])width=\d+/, '$1width=1600');
+            var shown = this.photoImg;
+            shown.removeAttribute('srcset');
+            shown.src = small;
+            shown.alt = this.photoAlt;
+            if (large !== small) {
+                var pre = new Image();
+                pre.onload = function () { if (shown.src === small) shown.src = large; };
+                pre.src = large;
+            }
+        }
+
+        openSheet(handle, variantId, trigger, first) {
+            if (this.state !== 'editing') { this.openAt(handle, trigger); return; }
+            this.sheetState = { handle: handle, only: variantId || '', first: first || '', draft: null, list: [], trigger: trigger || document.activeElement };
+            var done = this.ensureVariants(handle);
+            this.renderSheet();
+            if (!this.sheetClose.firstElementChild) bookIcon(this.sheetClose, trigger, 'close', false, 'M6 6l12 12M18 6L6 18');
+            if (!this.sheet.open) { this.sheet.showModal(); this.sheet.focus(); }
+            done.then(() => { if (this.sheet.open && this.sheetState && this.sheetState.handle === handle && !this.sheetState.draft) this.renderSheet(); });
+        }
+
+        closeSheet() {
+            if (this.sheet && this.sheet.open) this.sheet.close();
+        }
+
+        renderSheet() {
+            var s = this.sheetState, st = this.strings, h = s.handle;
+            var p = this.byHandle.get(h) || {};
+            this.sheetTitle.textContent = p.title || h;
+            this.sheetBody.textContent = '';
+            this.sheetMsg.textContent = '';
+            var entry = this.variants.get(h);
+            var note = (text) => this.sheetBody.appendChild(el('p', 'r3d-order-note', text));
+            s.list = [];
+            if (!entry || entry.status === 'loading') {
+                for (var i = 0; i < Math.min(Math.max(Number(p.variantCount) || 1, 1), 3); i++) {
+                    var ph = el('div', 'r3d-sheet-row is-placeholder');
+                    ph.appendChild(el('div', 'r3d-order-thumb'));
+                    ph.appendChild(el('div', 'r3d-sheet-bar'));
+                    this.sheetBody.appendChild(ph);
+                }
+            } else if (entry.status === 'unavailable') note(st.notAvailable);
+            else if (entry.status === 'error') {
+                note(st.loadError);
+                var retry = el('button', 'r3d-order-link', st.checkAgain);
+                retry.type = 'button';
+                retry.addEventListener('click', () => { this.variants.delete(h); this.openSheet(h, s.only, s.trigger, s.first); });
+                this.sheetBody.appendChild(retry);
+            } else {
+                var list = entry.variants;
+                if (s.only) { var one = list.filter(function (v) { return v.id === s.only; }); if (one.length) list = one; }
+                else if (s.first) list = list.filter(function (v) { return v.id === s.first; }).concat(list.filter(function (v) { return v.id !== s.first; }));
+                if (!list.length) note(st.noVariants);
+                list = list.filter(function (v) { return v.available; }).concat(list.filter(function (v) { return !v.available; }));
+                s.list = list;
+                s.draft = {};
+                list.forEach((v) => { var l = this.selection.get(v.id); if (l) s.draft[v.id] = l.quantity; });
+                list.forEach((v) => this.sheetBody.appendChild(this.sheetRow(p, h, v)));
+            }
+            this.syncSheetFoot();
+        }
+
+        sheetRow(p, h, v) {
+            var st = this.strings, s = this.sheetState;
+            var row = el('div', 'r3d-sheet-row' + (v.available ? '' : ' is-out'));
+            var img = el('img', 'r3d-order-thumb');
+            img.alt = '';
+            if (v.image || p.image) img.src = v.image || p.image;
+            row.appendChild(img);
+            var text = el('div', 'r3d-order-line-text');
+            text.appendChild(el('div', 'r3d-order-line-name', v.title || p.title || h));
+            if (v.sku && (!this.compact || this.compact.sku)) text.appendChild(el('div', 'r3d-order-variant-meta', st.sku + ' ' + v.sku));
+            var tierBox = el('div', 'r3d-order-tier');
+            text.appendChild(tierBox);
+            var err = el('div', 'r3d-order-qty-error');
+            text.appendChild(err);
+            row.appendChild(text);
+            if (!v.available) {
+                text.appendChild(el('div', 'r3d-order-variant-meta r3d-order-soldout', st.soldOut));
+                return row;
+            }
+            var step = el('div', 'r3d-order-step');
+            var dec = el('button', 'r3d-order-step-btn', '\u2212');
+            dec.type = 'button';
+            dec.setAttribute('aria-label', st.decreaseQuantity);
+            var input = el('input', 'r3d-order-step-qty');
+            input.type = 'text';
+            input.inputMode = 'numeric';
+            input.placeholder = '0';
+            input.setAttribute('aria-label', st.quantity + ' \u2014 ' + (v.title || p.title || h));
+            var inc = el('button', 'r3d-order-step-btn', '+');
+            inc.type = 'button';
+            inc.setAttribute('aria-label', st.increaseQuantity);
+            step.appendChild(dec);
+            step.appendChild(input);
+            step.appendChild(inc);
+            row.appendChild(step);
+            var q = () => s.draft[v.id] || 0;
+            var sync = (msg) => {
+                input.value = q() ? String(q()) : '';
+                dec.disabled = !q();
+                tierBox.textContent = '';
+                if (this.request) this.renderTierInfo(tierBox, v, q() ? { quantity: q() } : null);
+                err.textContent = msg || '';
+            };
+            var set = (n) => {
+                if (n > this.maxQuantity) { sync(fmt(st.limitQuantity, { n: this.maxQuantity })); return; }
+                if (n) s.draft[v.id] = n; else delete s.draft[v.id];
+                sync();
+                this.syncSheetFoot();
+            };
+            dec.addEventListener('click', () => set(sheetStep(v, q(), -1)));
+            inc.addEventListener('click', () => set(sheetStep(v, q(), 1)));
+            var commit = () => {
+                var parsed = this.parseQuantity(input.value);
+                if (!parsed.ok) { sync(); return; }
+                set(atLeastMin(v, parsed.quantity));
+            };
+            input.addEventListener('change', commit);
+            input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
+            sync();
+            return row;
+        }
+
+        sheetChanges() {
+            var s = this.sheetState, out = [];
+            s.list.forEach((v) => {
+                var cur = this.selection.get(v.id);
+                var want = s.draft[v.id] || 0;
+                if ((cur ? cur.quantity : 0) !== want) out.push(v);
+            });
+            return out;
+        }
+
+        syncSheetFoot() {
+            var s = this.sheetState, st = this.strings;
+            var t = sheetTotal(s.list, s.draft || {});
+            var had = s.list.some((v) => this.selection.has(v.id));
+            this.sheetSum.textContent = t.units ? fmt(t.units === 1 ? st.unitsOne : st.unitsOther, { n: t.units }) + (t.amount !== null ? ' · ' + this.money(t.amount) : '') : '';
+            this.sheetBtn.textContent = had ? st.updateOrder : st.addToOrder;
+            this.sheetBtn.disabled = !s.draft || !this.sheetChanges().length;
+        }
+
+        applySheet() {
+            var s = this.sheetState, st = this.strings, h = s.handle;
+            var p = this.byHandle.get(h) || {};
+            var changes = this.sheetChanges();
+            var had = s.list.some((v) => this.selection.has(v.id));
+            var added = changes.filter((v) => s.draft[v.id] && !this.selection.has(v.id)).length;
+            if (added && this.selection.size + added > this.maxLines) { this.sheetMsg.textContent = fmt(st.limitLines, { n: this.maxLines }); return; }
+            changes.forEach((v) => this.setQuantity(v.id, s.draft[v.id] || 0, this.lineMeta(p, h, v)));
+            var lines = s.list.filter((v) => s.draft[v.id]).map((v) => ({ title: v.title, quantity: s.draft[v.id] }));
+            this.closeSheet();
+            this.renderCount();
+            if (this.root.open) this.renderList();
+            if (!lines.length) return;
+            var text = sheetText(p.title || h, lines, (u, n) => this.countText(u, n));
+            this.toast(fmt(had ? st.updatedLines : st.addedLines, { text: text }));
+        }
+
         open(trigger) {
             this.returnFocus = trigger || document.activeElement;
-            if (!this.root.open) this.root.showModal();
+            if (!this.closeBtn.firstElementChild) bookIcon(this.closeBtn, trigger, 'close', false, 'M6 6l12 12M18 6L6 18');
+            if (!this.root.open) { this.root.showModal(); this.root.focus(); }
             this.renderList();
             this.renderSummary();
         }
@@ -419,7 +804,7 @@
             if (!this.root.open) return;
             var row = this.list.querySelector('[data-handle="' + handle + '"]');
             if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
-            var target = row && (row.querySelector('input:not(:disabled)') || row.querySelector('.r3d-order-product-head'));
+            var target = row && (row.querySelector('input:not(:disabled)') || row.querySelector('.r3d-order-step button:not(:disabled)') || row.querySelector('.r3d-order-product-head'));
             if (target) target.focus();
         }
 
@@ -507,6 +892,25 @@
             return orderTotals(lines, this.tax, this.contact.deliveryState || '');
         }
 
+        whatsappUrl() {
+            var number = String(this.config.whatsapp || '');
+            if (!/^\d{8,15}$/.test(number) || !this.selection.size) return '';
+            var st = this.strings, rows = [], n = 0;
+            if (this.result && this.result.number) rows.push(fmt(st.whatsappOrder, { number: this.result.number }));
+            var who = [this.contact.company, this.contact.name].map(function (v) { return String(v || '').trim(); }).filter(Boolean).join(', ');
+            if (who) rows.push(who);
+            this.selection.forEach(function (line) {
+                n += 1;
+                if (n > 40) return;
+                var name = line.productTitle + (line.variantTitle && line.variantTitle !== 'Default Title' ? ' - ' + line.variantTitle : '');
+                rows.push(line.quantity + ' x ' + name + (line.sku ? ' (' + line.sku + ')' : ''));
+            });
+            if (n > 40) rows.push(fmt(st.whatsappMore, { n: n - 40 }));
+            var t = this.requestTotals();
+            if (Number(t.total) > 0) rows.push(st.total + ' ' + this.money(t.total));
+            return 'https://wa.me/' + number + '?text=' + encodeURIComponent(rows.join('\n'));
+        }
+
         prefillContact(c) {
             if (!this.request || !c || typeof c !== 'object') return;
             var changed = false;
@@ -555,8 +959,51 @@
 
         // ---- variants ----------------------------------------------------------
 
+        entryFrom(handle, res) {
+            var product = this.byHandle.get(handle) || {};
+            return {
+                status: res && res.status === 'unavailable' ? 'unavailable' : (res && res.status === 'error') ? 'error' : 'ok',
+                variants: filterVariants(res && res.variants, product.allowedVariantIds),
+                truncated: !!(res && res.truncated),
+                url: res && typeof res.url === 'string' && /^https?:\/\/|^\//.test(res.url) ? res.url : ''
+            };
+        }
+
+        queuePreload(handles) {
+            if (!this.transport.preload || !this.preloadMax) return;
+            handles.forEach((h) => {
+                if (this.variants.has(h)) return;
+                var i = this.preloadQueue.indexOf(h);
+                if (i !== -1) this.preloadQueue.splice(i, 1);
+                this.preloadQueue.push(h);
+            });
+            this.preloadQueue.splice(0, Math.max(0, this.preloadQueue.length - 24));
+            if (!this.preloadTimer) this.preloadTimer = setTimeout(() => { this.preloadTimer = 0; this.flushPreload(); }, 50);
+        }
+
+        flushPreload() {
+            if (this.preloading) return;
+            this.preloadQueue = this.preloadQueue.filter((h) => !this.variants.has(h));
+            var handles = this.preloadQueue.splice(-this.preloadMax);
+            if (!handles.length) return;
+            this.preloading = true;
+            var batch = Promise.resolve().then(() => this.transport.preload(handles)).then((res) => (res && res.products) || {}, () => ({})).then((products) => {
+                handles.forEach((h) => {
+                    var e = this.variants.get(h);
+                    if (!e || e.batch !== batch) return;
+                    if (products[h]) this.variants.set(h, this.entryFrom(h, products[h]));
+                    else { this.variants.delete(h); if (this.linkSeen) this.linkSeen.delete(h); }
+                });
+                this.preloading = false;
+                if (this.root.open) this.renderList();
+                this.flushPreload();
+            });
+            handles.forEach((h) => this.variants.set(h, { status: 'loading', variants: [], batch: batch }));
+        }
+
         ensureVariants(handle) {
             var entry = this.variants.get(handle);
+            if (entry && entry.batch) return entry.batch.then(() => this.ensureVariants(handle));
             if (entry && entry.status === 'loading') return entry.promise;
             if (entry && entry.status !== 'error') return Promise.resolve(entry);
             entry = { status: 'loading', variants: [] };
@@ -566,15 +1013,7 @@
             // a nested one (it would append every row twice).
             if (!this.rendering) this.renderList();
             entry.promise = this.transport.lookup(handle).then((res) => {
-                var product = this.byHandle.get(handle) || {};
-                var list = filterVariants(res && res.variants, product.allowedVariantIds);
-                var status = res && res.status === 'unavailable' ? 'unavailable' : (res && res.status === 'error') ? 'error' : 'ok';
-                var next = {
-                    status: status,
-                    variants: list,
-                    truncated: !!(res && res.truncated),
-                    url: res && typeof res.url === 'string' && /^https?:\/\/|^\//.test(res.url) ? res.url : ''
-                };
+                var next = this.entryFrom(handle, res);
                 this.variants.set(handle, next);
                 this.renderList();
                 return next;
@@ -644,13 +1083,23 @@
             }
             order.forEach((g) => {
                 if (g) this.list.appendChild(el('h3', 'r3d-order-chapter', g));
-                groups.get(g).forEach((p) => this.list.appendChild(this.renderProduct(p, frozen)));
+                groups.get(g).forEach((p) => {
+                    if (this.compact && this.filterSelected) this.renderSelectedLines(p, frozen);
+                    else this.list.appendChild(this.renderProduct(p, frozen));
+                });
             });
         }
 
         renderProduct(p, frozen) {
             var st = this.strings;
             var h = String(p.handle).toLowerCase();
+            if (this.compact) {
+                var cached = this.variants.get(h);
+                var ok = cached && cached.status === 'ok';
+                if (ok ? cached.variants.length === 1 : (!cached || cached.status === 'loading') && !(Number(p.variantCount) > 1)) {
+                    return this.renderLine(p, h, ok ? cached.variants[0] : null, null, frozen);
+                }
+            }
             var open = this.expanded.has(h) || this.filterSelected;
             var row = el('div', 'r3d-order-product' + (open ? ' is-open' : ''));
             row.setAttribute('data-handle', h);
@@ -685,7 +1134,7 @@
                     body.appendChild(retry);
                 } else if (!entry.variants.length) body.appendChild(el('p', 'r3d-order-note', st.noVariants));
                 else {
-                    entry.variants.forEach((v) => body.appendChild(this.renderVariant(p, h, v, frozen)));
+                    entry.variants.forEach((v) => body.appendChild(this.compact ? this.renderLine(p, h, v, null, frozen, true) : this.renderVariant(p, h, v, frozen)));
                     if (entry.truncated && entry.url) {
                         var rest = Math.max(1, (Number(p.variantCount) || 0) - entry.variants.length);
                         var more = el('a', 'r3d-order-link', fmt(st.moreVariants, { n: rest }));
@@ -792,6 +1241,157 @@
             return line;
         }
 
+        renderSelectedLines(p, frozen) {
+            var h = String(p.handle).toLowerCase();
+            this.selection.forEach((line, id) => {
+                if (line.handle === h) this.list.appendChild(this.renderLine(p, h, null, id, frozen));
+            });
+        }
+
+        lineDetails(src, qty) {
+            var st = this.strings, c = this.compact, tiers = src.tiers || [];
+            var bits = [];
+            if (c.sku && src.sku) bits.push(st.sku + ' ' + src.sku);
+            if (!tiers.length) {
+                bits.push(st.priceOnRequest);
+                return bits.join(' · ');
+            }
+            var tier = tierFor(tiers, qty) || tiers[0];
+            if (c.price) bits.push(fmt(st.eachPrice, { price: this.money(tier.price) }));
+            if (c.min && src.moq > 1) bits.push(fmt(st.minOrder, { n: src.moq }));
+            if (c.tiers) {
+                var next = null;
+                tiers.forEach(function (t) { if (!next && t.min > Math.max(qty, tier.min)) next = t; });
+                if (next) bits.push(fmt(st.nextTier, { price: this.money(next.price), n: next.min }));
+            }
+            return bits.join(' · ');
+        }
+
+        lineTotal(line) {
+            var unit = line && line.quantity >= (line.moq || 1) ? tierFor(line.tiers, line.quantity) : null;
+            return unit ? this.money(centsToString(toCents(unit.price) * BigInt(line.quantity))) : '';
+        }
+
+        renderLine(p, h, v, id, frozen, isVariant) {
+            var st = this.strings;
+            id = id || (v ? v.id : '');
+            var cur = () => (id ? this.selection.get(id) : null);
+            var first = cur();
+            var key = id || 'h:' + h;
+            var row = el('div', 'r3d-order-line' + (isVariant ? ' is-variant' : ''));
+            if (!isVariant) {
+                row.setAttribute('data-handle', h);
+                var img = el('img', 'r3d-order-thumb');
+                img.alt = '';
+                if (p.image) img.src = p.image;
+                row.appendChild(img);
+            }
+            var text = el('div', 'r3d-order-line-text');
+            var name = isVariant ? (v.title || p.title || h) : first ? first.productTitle : (p.title || h);
+            var sub = isVariant ? '' : first ? first.variantTitle : v ? v.title : '';
+            text.appendChild(el('div', 'r3d-order-line-name', name));
+            if (sub) text.appendChild(el('div', 'r3d-order-variant-meta', sub));
+            row.appendChild(text);
+            if (!first && v && !v.available) {
+                text.appendChild(el('div', 'r3d-order-variant-meta', st.notAvailable));
+                return row;
+            }
+            var details = el('div', 'r3d-order-variant-meta');
+            var err = el('div', 'r3d-order-qty-error');
+            err.id = 'r3d-order-err-' + key.replace(/[^\w-]/g, '');
+            text.appendChild(details);
+            text.appendChild(err);
+
+            var ctl = el('div', 'r3d-order-line-ctl');
+            var step = el('div', 'r3d-order-step');
+            var dec = el('button', 'r3d-order-step-btn', '−');
+            dec.type = 'button';
+            dec.setAttribute('aria-label', st.decreaseQuantity);
+            dec.setAttribute('data-focus', 'dec:' + key);
+            var input = el('input', 'r3d-order-step-qty');
+            input.type = 'text';
+            input.inputMode = 'numeric';
+            input.placeholder = '0';
+            input.setAttribute('aria-label', st.quantity + ' — ' + (sub || name));
+            if (id) input.setAttribute('data-variant-id', id);
+            var inc = el('button', 'r3d-order-step-btn', '+');
+            inc.type = 'button';
+            inc.setAttribute('aria-label', st.increaseQuantity);
+            inc.setAttribute('data-focus', 'inc:' + key);
+            var total = el('div', 'r3d-order-line-total');
+
+            var sync = (limit) => {
+                var line = cur();
+                var src = line || v;
+                var d = src ? this.lineDetails(src, line ? line.quantity : 0) : '';
+                details.textContent = d;
+                details.hidden = !d;
+                var msg = limit || this.lineErrors[id] || (line && line.tiers && line.tiers.length && line.quantity < line.moq ? fmt(st.belowMin, { n: line.moq }) : '');
+                err.textContent = msg || '';
+                if (msg) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', err.id); }
+                else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); }
+                input.value = line ? String(line.quantity) : '';
+                var entry = this.variants.get(h);
+                dec.disabled = frozen || !line;
+                input.disabled = frozen || !src;
+                inc.disabled = frozen || (!id && !!entry && entry.status === 'loading');
+                total.textContent = this.lineTotal(line);
+            };
+            row._r3dSync = sync;
+            var set = (q, meta) => this.lineSet(h, id, q, meta, sync);
+            dec.addEventListener('click', () => {
+                var line = cur();
+                if (line) set(stepQuantity(line, -1), line);
+            });
+            inc.addEventListener('click', () => {
+                var line = cur();
+                if (line) set(stepQuantity(line, 1), line);
+                else if (v) set(v.moq || 1, this.lineMeta(p, h, v));
+                else this.lineAdd(p, h);
+            });
+            var commit = () => {
+                var line = cur();
+                var parsed = this.parseQuantity(input.value);
+                if (!parsed.ok || (!parsed.quantity && !line) || !(line || v)) { sync(); return; }
+                set(atLeastMin(line || v, parsed.quantity), line || this.lineMeta(p, h, v));
+            };
+            input.addEventListener('change', commit);
+            input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+            step.appendChild(dec);
+            step.appendChild(input);
+            step.appendChild(inc);
+            ctl.appendChild(step);
+            ctl.appendChild(total);
+            row.appendChild(ctl);
+            sync();
+            return row;
+        }
+
+        lineSet(h, id, q, meta, sync) {
+            var r = this.setQuantity(id, q, meta);
+            this.renderCount();
+            this.renderSummary();
+            this.updateProductMeta(h);
+            if (this.filterSelected && !this.selection.has(id)) { this.renderList(); return; }
+            sync(r.ok ? '' : fmt(this.strings[r.code], { n: r.code === 'limitLines' ? this.maxLines : this.maxQuantity }));
+        }
+
+        lineAdd(p, h) {
+            this.ensureVariants(h).then((entry) => {
+                var list = entry && entry.status === 'ok' ? entry.variants : [];
+                var v = list.length === 1 && list[0].available ? list[0] : null;
+                if (!v) { this.expanded.add(h); this.renderList(); return; }
+                var r = this.setQuantity(v.id, v.moq || 1, this.lineMeta(p, h, v));
+                this.renderCount();
+                this.renderSummary();
+                this.renderList();
+                var b = this.list.querySelector('[data-focus="inc:' + v.id + '"]');
+                var row = b && b.closest('.r3d-order-line');
+                if (row && !r.ok) row._r3dSync(fmt(this.strings[r.code], { n: r.code === 'limitLines' ? this.maxLines : this.maxQuantity }));
+                if (b && this.root.open && !this.list.contains(document.activeElement)) b.focus();
+            });
+        }
+
         // Unit price for the quantity entered (or the first tier), minimum
         // order, the next tier's price and the line total.
         renderTierInfo(text, v, current) {
@@ -889,6 +1489,7 @@
                     this.status.textContent = this.result && this.result.number ? fmt(st.received, { number: this.result.number }) : st.receivedNoNumber;
                     mk(st.continueBrowsing, '', () => { this.clearSelection(); this.result = null; this.setState('editing'); this.close(); }, true);
                     mk(st.newOrder, '', () => { this.clearSelection(); this.result = null; this.setState('editing'); });
+                    if (this.whatsappUrl()) mk(st.sendWhatsApp, 'is-whatsapp', () => window.open(this.whatsappUrl(), '_blank', 'noopener'));
                     break;
             }
         }
@@ -930,6 +1531,8 @@
             if (this.state !== 'editing' || !this.totals().units || this.belowMinLines()) return;
             this.result = null;
             this.setState('details');
+            var form = this.list.querySelector('.r3d-order-form');
+            this.list.scrollTop += form.getBoundingClientRect().top - this.list.getBoundingClientRect().top;
         }
 
         renderContact() {
@@ -959,14 +1562,15 @@
                 input.value = this.contact[key] || '';
                 input.disabled = frozen;
                 input.setAttribute('data-field', key);
+                var e = el('span', 'r3d-order-qty-error', errors[key] || '');
                 var update = () => {
                     this.contact[key] = key === 'gstin' ? input.value.trim().toUpperCase() : input.value;
+                    if (input.hasAttribute('aria-invalid')) { input.removeAttribute('aria-invalid'); e.textContent = ''; }
                     if (key === 'deliveryState') this.renderSummary();
                 };
                 input.addEventListener('input', update);
                 input.addEventListener('change', update);
                 wrap.appendChild(input);
-                var e = el('span', 'r3d-order-qty-error', errors[key] || '');
                 if (errors[key]) input.setAttribute('aria-invalid', 'true');
                 wrap.appendChild(e);
                 form.appendChild(wrap);
@@ -1128,6 +1732,7 @@
         bindSlots(root) {
             if (!this.inline) return;
             var found = (root || document).querySelectorAll('[data-r3d-order-slot]');
+            var fresh = [];
             Array.prototype.forEach.call(found, (slot) => {
                 if (slot._r3dSlot || slot.getAttribute('data-r3d-order-slot') === 'preview') return;
                 var link = slot.parentNode && slot.parentNode.querySelector('a[href]');
@@ -1135,8 +1740,11 @@
                 var h = this.handleForUrl(href);
                 if (!h) return;
                 var m = href.match(/[?&]variant=(\d+)/);
-                var s = { el: slot, handle: h, fixed: !!m, variantId: m ? m[1] : '', busy: false, box: el('div', 'r3d-slot') };
+                var s = { el: slot, handle: h, variantId: m ? m[1] : '', box: el('div', 'r3d-slot') };
                 s.box.setAttribute('data-html2canvas-ignore', '');
+                s.btn = el('button', 'r3d-slot-btn', '');
+                s.btn.type = 'button';
+                s.box.appendChild(s.btn);
                 slot.appendChild(s.box);
                 ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'dblclick'].forEach(function (t) {
                     slot.addEventListener(t, function (e) { e.stopPropagation(); });
@@ -1144,98 +1752,49 @@
                 slot.addEventListener('click', (e) => this.slotClick(s, e));
                 slot._r3dSlot = s;
                 this.slots.push(s);
+                if (fresh.indexOf(h) === -1) fresh.push(h);
                 this.renderSlot(s);
             });
+            var linked = [];
+            if (!this.linkSeen) this.linkSeen = new Set();
+            Array.prototype.forEach.call((root || document).querySelectorAll('a[href], .flipbook-hotspot'), (a) => {
+                if (a.closest('.flipbook-thumb-html')) return;
+                var cart = (a.getAttribute('data-tooltip-data') || '').match(/"cartUrl"\s*:\s*"(addtocart:[^"]+)"/);
+                var h = linkHandle(cart ? cart[1] : a.getAttribute('href') || a.getAttribute('data-url'));
+                if (!h || !this.byHandle.has(h) || this.linkSeen.has(h)) return;
+                this.linkSeen.add(h);
+                if (fresh.indexOf(h) === -1) linked.push(h);
+            });
+            var queue = (fresh.length ? preloadWindow(this.order, fresh, 12) : []).concat(linked);
+            if (queue.length) this.queuePreload(queue);
         }
 
         slotClick(s, e) {
             var t = e.target;
             if (!t || !t.closest) return;
-            if (this.state !== 'editing') { this.openAt(s.handle, t); return; }
-            var thumb = t.closest('[data-r3d-variant]');
-            if (thumb && !s.fixed) { s.variantId = numericId(thumb.getAttribute('data-r3d-variant')); this.renderSlot(s); return; }
-            var act = t.closest('[data-act]');
-            var a = act && act.getAttribute('data-act');
-            if (a === 'add') this.slotAdd(s, act);
-            else if (a === 'open') this.openAt(s.handle, act);
-            else if (a === 'dec' || a === 'inc') {
-                var line = this.selection.get(s.variantId);
-                if (!line) return;
-                var q = line.quantity + (a === 'inc' ? 1 : -1);
-                if (a === 'dec' && q < (line.moq || 1)) q = 0;
-                this.slotSet(s, q, act);
+            var thumb = t.closest('[data-r3d-image]');
+            if (thumb && s.el.contains(thumb)) {
+                var img = s.el.parentNode && s.el.parentNode.querySelector('.cat-card img');
+                if (img) { img.removeAttribute('srcset'); img.src = thumb.getAttribute('data-r3d-image'); }
+                var sku = s.el.parentNode && s.el.parentNode.querySelector('.cat-card .cat-sku');
+                if (sku && thumb.hasAttribute('data-r3d-sku')) sku.textContent = thumb.getAttribute('data-r3d-sku');
+                Array.prototype.forEach.call(s.el.querySelectorAll('[data-r3d-image]'), function (x) { x.classList.toggle('is-active', x === thumb); });
+                s.pick = numericId(thumb.getAttribute('data-r3d-variant'));
+                return;
             }
-        }
-
-        slotSet(s, q, trigger) {
-            var line = this.selection.get(s.variantId);
-            if (!line) return;
-            if (q > 0 && q < (line.moq || 1)) q = line.moq;
-            if (!this.setQuantity(s.variantId, q, line).ok) { this.renderSlot(s); this.openAt(s.handle, trigger); return; }
-            this.renderCount();
-        }
-
-        slotAdd(s, trigger) {
-            if (s.busy) return;
-            s.busy = true;
-            this.renderSlot(s);
-            this.ensureVariants(s.handle).then((entry) => {
-                s.busy = false;
-                var list = entry && entry.status === 'ok' ? entry.variants : [];
-                var v = this.variantFor(entry, s.variantId || (list.length === 1 ? list[0].id : ''));
-                if (!v || !this.addVariant(s.handle, v, 0)) { this.renderSlot(s); this.openAt(s.handle, trigger); return; }
-                s.variantId = v.id;
-                this.renderCount();
-            });
+            if (!t.closest('[data-r3d-variant]') && !t.closest('button')) return;
+            this.openSheet(s.handle, s.variantId, s.btn, s.pick);
         }
 
         renderSlot(s) {
-            var st = this.strings, box = s.box;
-            var f = document.activeElement;
-            var refocus = f && box.contains(f) ? f.getAttribute('data-act') : null;
-            box.textContent = '';
-            if (!s.variantId) {
-                var only = [];
-                this.selection.forEach(function (line, id) { if (line.handle === s.handle) only.push(id); });
-                if (only.length === 1) s.variantId = only[0];
-            }
-            Array.prototype.forEach.call(s.el.querySelectorAll('[data-r3d-variant]'), function (img) {
-                img.classList.toggle('is-on', numericId(img.getAttribute('data-r3d-variant')) === s.variantId);
+            var st = this.strings;
+            var units = 0;
+            this.selection.forEach(function (l) { if (l.handle === s.handle) units += l.quantity; });
+            s.btn.textContent = units ? fmt(st.inOrder, { n: units }) : st.addToOrder;
+            s.btn.setAttribute('data-act', units ? 'open' : 'add');
+            Array.prototype.forEach.call(s.el.querySelectorAll('[data-r3d-variant]'), (img) => {
+                img.classList.toggle('is-on', this.selection.has(numericId(img.getAttribute('data-r3d-variant'))));
             });
-            var btn = (cls, act, label, text) => {
-                var b = el('button', cls, text);
-                b.type = 'button';
-                b.setAttribute('data-act', act);
-                if (label) b.setAttribute('aria-label', label);
-                box.appendChild(b);
-                return b;
-            };
-            var line = s.variantId ? this.selection.get(s.variantId) : null;
-            if (s.busy) {
-                btn('r3d-slot-btn', 'busy', '', st.loading).disabled = true;
-            } else if (line) {
-                btn('r3d-slot-step', 'dec', st.decreaseQuantity, '\u2212');
-                var input = el('input', 'r3d-slot-qty');
-                input.type = 'text';
-                input.inputMode = 'numeric';
-                input.value = String(line.quantity);
-                input.setAttribute('data-act', 'qty');
-                input.setAttribute('aria-label', st.quantity + ' \u2014 ' + (line.variantTitle || line.productTitle));
-                input.addEventListener('change', () => {
-                    var parsed = this.parseQuantity(input.value);
-                    if (parsed.ok) this.slotSet(s, parsed.quantity, input); else this.renderSlot(s);
-                });
-                input.addEventListener('keydown', function (e) { if (e.key === 'Enter') input.blur(); });
-                box.appendChild(input);
-                btn('r3d-slot-step', 'inc', st.increaseQuantity, '+');
-            } else {
-                var units = 0;
-                this.selection.forEach(function (l) { if (l.handle === s.handle) units += l.quantity; });
-                if (units && !s.variantId) btn('r3d-slot-btn', 'open', '', fmt(st.inOrder, { n: units }));
-                else btn('r3d-slot-btn', 'add', '', st.addToOrder);
-            }
-            var again = refocus && box.querySelector('[data-act="' + refocus + '"]');
-            if (again) again.focus();
         }
 
         // Hotspot card with its own variant select and stepper: straight
@@ -1258,7 +1817,7 @@
             clearTimeout(this.toastTimer);
             var t = el('div', 'r3d-order-toast');
             t.setAttribute('role', 'status');
-            t.appendChild(el('span', '', text));
+            t.appendChild(el('span', 'r3d-order-toast-text', text));
             var b = el('button', 'r3d-order-toast-btn', this.strings.viewOrder);
             b.type = 'button';
             b.addEventListener('click', () => { t.remove(); this.setFilter(true, true); this.open(this.fab); });
@@ -1277,4 +1836,11 @@
     FLIPBOOK.orderHandleFromUrl = handleFromUrl;
     FLIPBOOK.orderParseQuantity = parseQuantity;
     FLIPBOOK.orderFilterVariants = filterVariants;
+    FLIPBOOK.orderStepQuantity = stepQuantity;
+    FLIPBOOK.orderAtLeastMin = atLeastMin;
+    FLIPBOOK.orderPreloadWindow = preloadWindow;
+    FLIPBOOK.orderLinkHandle = linkHandle;
+    FLIPBOOK.orderSheetStep = sheetStep;
+    FLIPBOOK.orderSheetTotal = sheetTotal;
+    FLIPBOOK.orderSheetText = sheetText;
 })();

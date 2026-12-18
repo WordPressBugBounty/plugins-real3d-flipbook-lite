@@ -113,6 +113,11 @@ FLIPBOOK.BookScroll = class extends FLIPBOOK.Book {
         } else {
             fitH = wrapperH;
             fitW = wrapperH * aspect;
+            const wideW = Math.min(wrapperW * 0.8, 1000);
+            if (fitW < wideW) {
+                fitW = wideW;
+                fitH = wideW / aspect;
+            }
         }
 
         if (this.fitW === fitW && this.fitH === fitH) return;
@@ -753,13 +758,14 @@ FLIPBOOK.PageScroll = class {
         const ratio = (o.pageWidth / o.pageHeight) * (spread ? 2 : 1);
         const img = FLIPBOOK.pageThumb(o, index, ratio, (el) => {
             if (this._thumb !== el || this.bgImg) return;
+            if (el.naturalHeight < this._visualPx() / 2) return;
+            this.bg.insertBefore(el, this.bg.firstChild);
             if (this.preloader && this.preloader.parentNode) this.inner.removeChild(this.preloader);
         });
         if (!img) return;
         this._thumb = img;
         img.classList.add('page-scroll-img');
         this._imgLayout(img);
-        this.bg.insertBefore(img, this.bg.firstChild);
     }
 
     pauseHTML() {
@@ -767,14 +773,18 @@ FLIPBOOK.PageScroll = class {
         m.forEach((el) => el.pause());
     }
 
+    // fitH is the visual page height in CSS pixels at scale=1; multiply
+    // by current scale and dpr to get the physical pixel target. Falls
+    // back to texture-source pageHeight only if fit hasn't been computed
+    // yet (very early load, before _updateBaseSize runs).
+    _visualPx() {
+        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+        return (this.book.fitH || this.options.pageHeight) * (this.book.scale || 1) * dpr;
+    }
+
     _pickTier() {
         const o = this.options;
-        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-        // fitH is the visual page height in CSS pixels at scale=1; multiply
-        // by current scale and dpr to get the physical pixel target. Falls
-        // back to texture-source pageHeight only if fit hasn't been computed
-        // yet (very early load, before _updateBaseSize runs).
-        const visualPx = (this.book.fitH || o.pageHeight) * (this.book.scale || 1) * dpr;
+        const visualPx = this._visualPx();
         if (!o.pdfMode) return this.main.imageKeyFor(visualPx, (this.book.scale || 1) > 1);
         const tiers = [o.pageTextureSmall, o.pageTextureMedium, o.pageTextureLarge].filter(Boolean);
         return tiers.find((t) => visualPx < t * 0.9) || o.pageTextureLarge;
